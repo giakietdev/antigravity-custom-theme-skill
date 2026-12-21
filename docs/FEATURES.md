@@ -52,6 +52,7 @@ Open via the **Custom theme** sidebar button (above **Settings**) or **`Ctrl + A
 `daemon/theme_daemon.js` binds an internal loopback HTTP server on `127.0.0.1:0` guarded by a per-session 192-bit token:
 
 - **User Media (`user_media/`, gitignored):** Streams uploaded local `.mp4`/`.webm`/animated sprites with HTTP **`206 Partial Content`** Range support (50 MB cap), keeping `localStorage` and `dist/theme_payload.js` lean.
+- **De-Inlined Theme Assets (`themes/assets/`):** Read-only `GET`/`HEAD /theme-assets/<filename>?t=<token>` resolves `theme-asset://` wallpapers on demand (keeping `dist/theme_payload.js` `< 400 KB`, with `Content-Security-Policy: sandbox` on `.svg`).
 - **Bundled Companion Packs (`assets/companions/`):** Read-only `GET`/`HEAD /assets/...` with strict subpath allowlist, `Cache-Control: private, max-age=86400`, and `405` on mutating methods.
 
 ---
@@ -137,10 +138,10 @@ antigravity-custom-theme-skill/
 ├── LICENSE                     # MIT
 ├── agy-theme.bat               # Interactive Windows menu & CLI launcher
 ├── docs/
-│   ├── FEATURES.md             # Deep v2.0 specs, troubleshooting & layout (this file)
+│   ├── FEATURES.md             # Deep v2.1 specs, troubleshooting & layout (this file)
 │   └── screenshots/            # Preset preview images
 ├── references/
-│   └── theme-schema.md         # themes.json schema, v2 config keys & DOM notes
+│   └── theme-schema.md         # themes.json schema, v2.1 config keys & DOM notes
 ├── assets/
 │   └── companions/             # Bundled 2D Anime Chibi sprite packs (lumina_chibi, kitsune_miko, astral_neko)
 ├── themes/
@@ -157,7 +158,11 @@ antigravity-custom-theme-skill/
 │   ├── studio.js               # Native <dialog> 3-tab Studio + Scene Presets + EN/VI + .agytheme.json I/O
 │   └── core.js                 # Zero-Live-Blur dual-mode CSS builder, Horizon Glow & orchestrator
 ├── daemon/
-│   └── theme_daemon.js         # Cross-platform CDP injector, loopback media & /assets/ server
+│   └── theme_daemon.js         # Cross-platform CDP injector, loopback media, /theme-assets/ & /assets/ server
+├── tests/
+│   ├── daemon.test.js          # Loopback media server security, CORS, Range, /theme-assets & config tests
+│   ├── build_payload.test.mjs  # 9-module build parity, <400 KB budget & syntax verification tests
+│   └── engine.test.js          # Palette, Host Bridge, Scene Presets, Pixel Companions, XSS & PM-005 tests
 ├── scripts/
 │   ├── build_payload.mjs       # Primary pure Node.js (>=22) multi-module bundler
 │   ├── build_payload.py        # Optional Python + Pillow >2K WebP bundler

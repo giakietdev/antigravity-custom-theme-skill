@@ -75,6 +75,14 @@ function createFakeElement(tagName, id = '', className = '') {
         addEventListener() {},
         removeEventListener() {},
         querySelector(sel) {
+            if (sel.startsWith('#')) {
+                const wantId = sel.slice(1);
+                for (const ch of children) {
+                    if (ch.id === wantId) return ch;
+                    const found = ch.querySelector ? ch.querySelector(sel) : null;
+                    if (found) return found;
+                }
+            }
             if (sel.startsWith('.')) {
                 const cls = sel.slice(1);
                 for (const ch of children) {
@@ -611,6 +619,321 @@ describe('v2.1 Hybrid Host Bridge, Follow Model, Horizon Glow, Scene Presets & P
         AGY.mod.companion.setAccent({ primary: '#e07a5f', secondary: '#f59e0b' });
         assert.equal(root.style.getPropertyValue('--agy-pet-primary'), '#e07a5f');
         assert.equal(root.style.getPropertyValue('--agy-pet-secondary'), '#f59e0b');
+    });
+});
+
+describe('Audit Cấp 1 Red-Team Regression Suite (P0-01, P1-01..P1-07, P2-01..P2-05)', () => {
+    it('[P0-01] safeCssToken & safeCssUrl neutralize XSS vectors and malicious .agytheme.json imports', () => {
+        const { AGY, document, loadModule } = createSandbox();
+        loadModule('engine/i18n.js');
+        loadModule('engine/palette.js');
+        loadModule('engine/host_bridge.js');
+        loadModule('engine/fx_ambient.js');
+        loadModule('engine/pixel_companions.js');
+        loadModule('engine/studio.js');
+        loadModule('engine/core.js');
+
+        // safeCssToken rejects quotes, backslashes, control chars, and CSS exfil functions
+        assert.equal(AGY.safeCssToken('#fbbf24" autofocus onfocus="alert(1)" data-x="'), '');
+        assert.equal(AGY.safeCssToken("red' onclick='alert(1)"), '');
+        assert.equal(AGY.safeCssToken('u\\72l(https://evil.test/x)'), '');
+        assert.equal(AGY.safeCssToken('image-set(url(x))'), '');
+        assert.equal(AGY.safeCssToken('expression(alert(1))'), '');
+        assert.equal(AGY.safeCssToken('@import "evil.css"'), '');
+        assert.equal(AGY.safeCssToken('#fbbf24\x00'), '');
+        assert.equal(AGY.safeCssToken('#fbbf24'), '#fbbf24');
+        assert.equal(AGY.safeCssToken('rgba(8, 16, 34, 0.84)'), 'rgba(8, 16, 34, 0.84)');
+
+        // safeCssUrl strips control chars, percent-encodes breakout chars, and enforces scheme allowlist
+        assert.equal(AGY.safeCssUrl('javascript:alert(1)'), '');
+        assert.equal(AGY.safeCssUrl('java\tscript:alert(1)'), '');
+        assert.equal(AGY.safeCssUrl('data:text/html,<script>alert(1)</script>'), '');
+        assert.equal(AGY.safeCssUrl('theme-asset://../secret.png'), '');
+        assert.equal(AGY.safeCssUrl('theme-asset://wlop_cosmic_2k.webp'), 'theme-asset://wlop_cosmic_2k.webp');
+        const b64 = 'data:image/webp;base64,UklGRh4AAABXRUJQ';
+        assert.equal(AGY.safeCssUrl(b64), b64);
+        const encodedEvilUrl = AGY.safeCssUrl('https://x/" ><img src=x onerror=alert(1)>;\\(\')');
+        assert.ok(!/["'<>()\\;]/.test(encodedEvilUrl), `Encoded URL must not contain raw breakout chars: ${encodedEvilUrl}`);
+        assert.ok(encodedEvilUrl.includes('%22') && encodedEvilUrl.includes('%3C') && encodedEvilUrl.includes('%3E'));
+
+        // Mount fake Studio dialog nodes so render() emits real innerHTML strings
+        const dialog = document.createElement('dialog');
+        dialog.id = 'agy-custom-theme-modal-dialog';
+        dialog.open = true;
+        dialog.showModal = () => { dialog.open = true; };
+        dialog.close = () => { dialog.open = false; };
+        const sceneBar = document.createElement('div');
+        sceneBar.id = 'agy-scene-bar';
+        const modalBody = document.createElement('div');
+        modalBody.id = 'agy-theme-modal-body';
+        dialog.appendChild(sceneBar);
+        dialog.appendChild(modalBody);
+        document.body.appendChild(dialog);
+
+        // Import malicious .agytheme.json containing Vector A & Vector B
+        AGY.mod.studio.applyImportedConfigText(JSON.stringify({
+            version: 2,
+            config: {
+                ambientFx: 'stardust',
+                userAvatar: 'https://x/" ><img src=x onerror=alert(1)>',
+                agentAvatar: 'javascript:alert(1)',
+                customWp: 'data:text/html,<svg onload=alert(1)>',
+                companionCustom: {
+                    idle: 'javascript:alert(1)',
+                    working: 'https://x/" ><svg onload=alert(1)>',
+                    done: 'pet_done_123.webp',
+                },
+                customPalette: {
+                    isLight: false,
+                    primary: '#fbbf24" autofocus onfocus="alert(1)" data-x="',
+                    cardBg: 'rgba(10, 10, 10, 0.8); background: url(https://evil.test)',
+                },
+            },
+        }));
+        AGY.mod.studio.open();
+
+        const st = AGY.getState();
+        assert.equal(st.customWp, '', 'Non-image data URI must be rejected from customWp');
+        assert.equal(st.agentAvatar, '', 'javascript: URI must be rejected from agentAvatar');
+        assert.equal(st.companionCustom.idle, '', 'javascript: URI must be rejected from companionCustom');
+        assert.equal(st.companionCustom.done, 'pet_done_123.webp', 'Safe uploaded media filename must be allowed');
+        assert.ok(!st.customPalette || !st.customPalette.primary, 'Malicious primary token must be stripped');
+
+        const renderedHtml = sceneBar.innerHTML + '\n' + modalBody.innerHTML;
+        assert.ok(!renderedHtml.includes('onfocus='), 'Rendered Studio HTML must never contain injected onfocus handler');
+        assert.ok(!renderedHtml.includes('<img src=x'), 'Rendered Studio HTML must never contain injected <img> tag');
+        assert.ok(!renderedHtml.includes('javascript:'), 'Rendered Studio HTML must never contain javascript: scheme');
+    });
+
+    it('[P1-06] blocks Object.prototype keys (constructor/toString/valueOf) across THEMES, INPUT_STYLES, PACK_BY_ID & SPRITES', () => {
+        const { AGY, document, loadModule } = createSandbox();
+        loadModule('engine/i18n.js');
+        loadModule('engine/palette.js');
+        loadModule('engine/host_bridge.js');
+        loadModule('engine/fx_ambient.js');
+        loadModule('engine/pixel_companions.js');
+        loadModule('engine/studio.js');
+        loadModule('engine/core.js');
+
+        AGY.mod.studio.applyImportedConfigText(JSON.stringify({
+            version: 2,
+            config: {
+                themeName: 'constructor',
+                bubbleName: 'toString',
+                inputStyle: 'valueOf',
+                dayTheme: '__proto__',
+                nightTheme: 'hasOwnProperty',
+            },
+        }));
+
+        const st = AGY.getState();
+        assert.equal(st.themeName, AGY.DEFAULT_THEME_KEY);
+        assert.equal(st.bubbleName, AGY.DEFAULT_THEME_KEY);
+        assert.equal(st.inputStyle, 'sync');
+
+        const styleEl = document.getElementById('antigravity-custom-theme-active');
+        assert.ok(styleEl);
+        assert.ok(!styleEl.textContent.includes('undefined !important'), 'Prototype key must never leak undefined CSS');
+
+        const pix = AGY.mod.pixelCompanions;
+        assert.equal(pix.getPack('constructor'), null);
+        assert.equal(pix.isValidPreset('toString'), false);
+        assert.equal(pix.isPixelPreset('valueOf'), false);
+        const fallbackSvg = pix.renderPixelSvg('constructor');
+        assert.ok(fallbackSvg.startsWith('<svg viewBox="0 0 32 32"'), 'renderPixelSvg("constructor") must safely fall back');
+    });
+
+    it('[P1-01] repairs #agy-scene-bar fresh-install snapshot poisoning, Follow Host + FX, typingSparks & Silent Eco -> Deep Focus', () => {
+        const { AGY, localStorage, loadModule } = createSandbox();
+        loadModule('engine/i18n.js');
+        loadModule('engine/palette.js');
+        loadModule('engine/host_bridge.js');
+        loadModule('engine/fx_ambient.js');
+        loadModule('engine/studio.js');
+        loadModule('engine/core.js');
+
+        // 1) Fresh install (all FX OFF): clicking silent_eco / deep_focus must NOT poison snapshot
+        assert.equal(AGY.getState().ambientFx, 'off');
+        AGY.mod.studio.applyScenePreset('silent_eco');
+        assert.equal(localStorage.getItem('agy_last_visual_profile_v5'), null, 'Must never save all-OFF snapshot');
+
+        // 2) Silent Eco -> Deep Focus must restore preset colorMode & wallpaper
+        AGY.mod.studio.applyScenePreset('deep_focus');
+        assert.equal(AGY.getState().colorMode, 'preset', 'Silent Eco -> Deep Focus must restore preset colorMode');
+        assert.equal(AGY.getState().wpEnabled, true);
+        assert.equal(AGY.getState().horizonGlow, true);
+
+        // 3) Full Visuals after clean state activates rich defaults
+        AGY.mod.studio.applyScenePreset('full_visuals');
+        assert.equal(AGY.getState().ambientFx, 'stardust');
+        assert.equal(AGY.getState().composerAura, true);
+        assert.equal(AGY.getState().companionEnabled, true);
+
+        // 4) Self-heal if localStorage already contains a poisoned all-OFF snapshot
+        localStorage.setItem('agy_last_visual_profile_v5', JSON.stringify({
+            colorMode: 'preset', wpEnabled: true, ambientFx: 'off',
+            composerAura: false, typingSparks: false, horizonGlow: false, companionEnabled: false,
+        }));
+        AGY.mod.studio.applyScenePreset('silent_eco');
+        AGY.mod.studio.applyScenePreset('full_visuals');
+        assert.equal(AGY.getState().ambientFx, 'stardust', 'Poisoned all-OFF snapshot must self-heal to rich defaults');
+
+        // 5) Follow Host + FX snapshot must be preserved across Deep Focus -> Full Visuals
+        AGY.applyTheme({
+            colorMode: 'follow_host', wpEnabled: false, ambientFx: 'cyber_rain',
+            typingSparks: true, composerAura: false, companionEnabled: true,
+        }, { persist: false });
+        AGY.mod.studio.applyScenePreset('deep_focus');
+        AGY.mod.studio.applyScenePreset('full_visuals');
+        assert.equal(AGY.getState().colorMode, 'follow_host', 'Follow Host + FX colorMode must be restored');
+        assert.equal(AGY.getState().ambientFx, 'cyber_rain');
+        assert.equal(AGY.getState().typingSparks, true);
+        assert.equal(AGY.getState().companionEnabled, true);
+    });
+
+    it('[P1-02][P1-04][P1-07] hardens FX .absolute/transparent, Follow Host & preset stacking, @layer Horizon Glow, and dark preset contrast', () => {
+        const { AGY, document, shell, windowObj, loadModule } = createSandbox({
+            mediaApi: { baseUrl: 'http://127.0.0.1:50000', token: 'tok123' },
+            rootVars: { '--background': '#ffffff', '--foreground': '#09090b', '--primary': '#2563eb', 'color-scheme': 'light' },
+        });
+        loadModule('engine/palette.js');
+        loadModule('engine/host_bridge.js');
+        loadModule('engine/fx_ambient.js');
+        loadModule('engine/core.js');
+
+        // P1-02: video, aurora, canvas carry .absolute & transparent background rules
+        AGY.mod.fx.sync({ wpEnabled: true, customVideo: 'loop.mp4', ambientFx: 'aurora', typingSparks: true }, {}, shell);
+        const videoEl = document.getElementById('agy-bg-video');
+        const auroraEl = document.getElementById('agy-fx-aurora');
+        const canvasEl = document.getElementById('agy-fx-canvas');
+        const fxStyle = document.getElementById('agy-fx-style');
+        assert.equal(videoEl.className, 'absolute');
+        assert.equal(auroraEl.className, 'absolute');
+        assert.equal(canvasEl.className, 'absolute');
+        assert.ok(fxStyle.textContent.includes('position:absolute !important; inset:0 !important;'));
+        assert.ok(fxStyle.textContent.includes('background:transparent !important;'));
+
+        // P1-02 + P1-04 + P1-07 on Dark preset (WLOP Cosmic) with Horizon Glow ON
+        windowObj.__ANTIGRAVITY_APPLY_CUSTOM_THEME__({ themeName: 'WLOP Cosmic', colorMode: 'preset', horizonGlow: true }, { persist: false });
+        const styleEl = document.getElementById('antigravity-custom-theme-active');
+        const darkCss = styleEl.textContent;
+        assert.ok(darkCss.includes('.agy-shell > .agy-inset-shell { position: relative !important; z-index: 3 !important; }'));
+        assert.ok(darkCss.includes('.agy-shell > div:not(:first-of-type):not(#agy-fx-aurora)'), 'Unified glass must exclude #agy-fx-aurora');
+        assert.ok(!darkCss.includes('.agy-home > *'), 'Bottom Horizon Glow must never emit unlayered > * rule');
+        assert.ok(darkCss.includes('isolation: isolate;'), 'Bottom Horizon Glow must use isolation: isolate');
+        assert.ok(darkCss.includes('z-index: -1;'), 'Bottom Horizon Glow ::before must sit at z-index: -1');
+        assert.ok(darkCss.includes('.agy-shell [data-main-content-body="true"] { color: rgba(248, 250, 252, 0.96) !important; }'));
+        assert.ok(darkCss.includes('.surface-composer-card { background:'));
+        assert.ok(darkCss.includes('color: rgba(248, 250, 252, 0.96) !important;'));
+        assert.ok(darkCss.includes('.agy-shell .bg-sidebar :is(a, span, button) { color: rgba(248, 250, 252, 0.96) !important;'));
+        assert.ok(darkCss.includes('[data-testid="voice-live-pill"]'));
+        assert.ok(darkCss.includes('[data-testid="input-cancel-button"]'));
+
+        // P1-02 on Follow Host with Aurora ON
+        windowObj.__ANTIGRAVITY_APPLY_CUSTOM_THEME__({ colorMode: 'follow_host', ambientFx: 'aurora' }, { persist: false });
+        const hostFxCss = styleEl.textContent;
+        assert.ok(hostFxCss.includes('.agy-shell > .agy-inset-shell { position: relative !important; z-index: 3 !important; background: transparent !important;'));
+        assert.ok(hostFxCss.includes('.agy-sheet:not([data-has-browser-hole="true"])'));
+        assert.ok(hostFxCss.includes('.bg-sidebar:not(.surface-opaque):not([data-has-browser-hole="true"])'));
+        assert.ok(hostFxCss.includes('[data-main-content-header="true"]:not([data-has-browser-hole="true"])'));
+    });
+
+    it('[P1-03][P1-05][P2-01][P2-03][P2-05] fixes alpha compositing, clamp(NaN), FX accent persistence, pixel_neko nose & autoColorScheme', () => {
+        const { AGY, document, shell, windowObj, loadModule } = createSandbox({
+            rootVars: {
+                '--background': '#09090b',
+                '--foreground': '#f4f4f5',
+                '--card': 'rgb(255 255 255 / 0.06)',
+                '--border': 'rgba(0, 0, 0, 0)',
+                '--primary': '#38bdf8',
+                'color-scheme': 'dark',
+            },
+        });
+        windowObj.matchMedia = (q) => ({
+            matches: String(q).includes('light'),
+            addEventListener() {},
+        });
+        loadModule('engine/palette.js');
+        loadModule('engine/host_bridge.js');
+        loadModule('engine/fx_ambient.js');
+        loadModule('engine/pixel_companions.js');
+        loadModule('engine/companion.js');
+        loadModule('engine/core.js');
+
+        // P1-03: clamp(NaN) & toRgbaTuple across all 5 alpha formats
+        const { clamp, toRgbaTuple, rgbaStr, contrastRatio } = AGY.mod.palette;
+        assert.equal(clamp(NaN, 0, 1), 0);
+        assert.equal(rgbaStr([0, 0, 0], NaN), 'rgba(0, 0, 0, 0)');
+        assert.deepEqual(Array.from(toRgbaTuple('#f0a8')).map((v, i) => (i === 3 ? Number(v.toFixed(2)) : v)), [255, 0, 170, 0.53]);
+        assert.deepEqual(Array.from(toRgbaTuple('#11223380')).map((v, i) => (i === 3 ? Number(v.toFixed(2)) : v)), [17, 34, 51, 0.5]);
+        assert.deepEqual(Array.from(toRgbaTuple('rgba(10, 20, 30, 0.25)')), [10, 20, 30, 0.25]);
+        assert.deepEqual(Array.from(toRgbaTuple('rgb(255 255 255 / 10%)')), [255, 255, 255, 0.1]);
+        assert.deepEqual(Array.from(toRgbaTuple('color(srgb 1 0.5 0 / 0.4)')), [255, 128, 0, 0.4]);
+
+        // P1-03: translucent --card over dark --background composites dark, keeping contrast >= 4.5
+        const hostTheme = AGY.mod.hostBridge.readHostTheme();
+        assert.equal(hostTheme.isLight, false);
+        assert.ok(!hostTheme.cardBg.startsWith('rgba(255, 255, 255,'), `Translucent card must composite over dark bg, got ${hostTheme.cardBg}`);
+        assert.ok(contrastRatio(hostTheme.uiTextColor, hostTheme.cardBg) >= 4.5);
+
+        // P1-05: fx.sync() preserves Follow Model accentOverride across re-syncs and resets when mode changes
+        const stFollow = { accentMode: 'follow_model', ambientFx: 'aurora', wpEnabled: true };
+        AGY.mod.fx.sync(stFollow, { primary: '#fbbf24', secondary: '#38bdf8' }, shell);
+        AGY.mod.fx.setAccent({ primary: '#e07a5f', secondary: '#f59e0b' });
+        AGY.mod.fx.sync(stFollow, { primary: '#fbbf24', secondary: '#38bdf8' }, shell);
+        const fxStyle = document.getElementById('agy-fx-style');
+        assert.ok(fxStyle.textContent.includes('224, 122, 95'), 'fx.sync() must preserve Follow Model accentOverride');
+        AGY.mod.fx.sync({ accentMode: 'theme', ambientFx: 'aurora', wpEnabled: true }, { primary: '#fbbf24', secondary: '#38bdf8' }, shell);
+        assert.ok(fxStyle.textContent.includes('251, 191, 36'), 'Switching accentMode back to theme must clear accentOverride');
+
+        // P2-01: pixel_neko default expression has only 1 nose <rect fill="#fb7185"/>
+        const nekoSvg = AGY.mod.pixelCompanions.renderPixelSvg('pixel_neko');
+        const defGroup = nekoSvg.slice(nekoSvg.indexOf('agy-expr-default'), nekoSvg.indexOf('agy-expr-working'));
+        const noseMatches = defGroup.match(/<rect x="15" y="\d+" width="2" height="1" fill="#fb7185"\/>/g) || [];
+        assert.equal(noseMatches.length, 1, 'pixel_neko default mouth must not duplicate nose <rect>');
+
+        // P2-05: companion.js emits pixel-stepped overrides for eyes, shadow, sparkles, sleep bubble
+        AGY.mod.companion.sync({ companionEnabled: true, companionPreset: 'pixel_neko', companionSize: 64 }, { primary: '#fbbf24' });
+        const compCss = document.getElementById('agy-companion-style').textContent;
+        assert.ok(compCss.includes('[data-pixel="1"][data-mode="idle"] .agy-pet-eyes'));
+        assert.ok(compCss.includes('[data-pixel="1"][data-mode="done"] .agy-pet-shadow'));
+        assert.ok(compCss.includes('[data-pixel="1"][data-mode="done"] .agy-pet-sparkles'));
+        assert.ok(compCss.includes('[data-pixel="1"][data-mode="sleeping"] .agy-pet-sleep-bubble'));
+
+        // P2-03: leaving follow_host -> preset with autoColorScheme: true syncs dayTheme immediately
+        windowObj.__ANTIGRAVITY_APPLY_CUSTOM_THEME__({
+            colorMode: 'follow_host', autoColorScheme: true,
+            dayTheme: 'Porcelain Daylight', nightTheme: 'WLOP Cosmic', themeName: 'WLOP Cosmic',
+        }, { persist: false });
+        windowObj.__ANTIGRAVITY_APPLY_CUSTOM_THEME__({ colorMode: 'preset' }, { persist: false });
+        assert.equal(AGY.getState().themeName, 'Porcelain Daylight');
+    });
+
+    it('[P2-04] multi-pane focusin binds the focused composer model trigger', () => {
+        const { AGY, document, loadModule } = createSandbox({ modelLabel: 'Gemini Neon High' });
+        loadModule('engine/palette.js');
+        loadModule('engine/host_bridge.js');
+
+        const secondBtn = document.createElement('button');
+        secondBtn.setAttribute('data-testid', 'model-selector-trigger');
+        secondBtn.setAttribute('data-model-label', 'Claude Opus 4.5');
+        secondBtn.textContent = 'Claude Opus 4.5';
+
+        const secondComposer = document.createElement('div');
+        secondComposer.className = 'surface-composer';
+        secondComposer.querySelector = (sel) => (sel === 'button[data-testid="model-selector-trigger"]' ? secondBtn : null);
+
+        const secondInput = document.createElement('textarea');
+        secondInput.closest = (sel) => (sel === '.surface-composer' ? secondComposer : null);
+
+        const hb = AGY.mod.hostBridge;
+        hb.sync({ colorMode: 'preset', accentMode: 'follow_model' }, { primary: '#fbbf24', secondary: '#38bdf8', isLight: false });
+        assert.equal(hb.getActiveAccent().family, 'neon');
+
+        hb.rebindModelTrigger(secondInput);
+        assert.equal(hb.getDetectedModel(), 'Claude Opus 4.5');
+        assert.equal(hb.getActiveAccent().family, 'claude');
+        hb.destroy();
     });
 });
 

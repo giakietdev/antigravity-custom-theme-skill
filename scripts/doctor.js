@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * Antigravity Custom Theme v2.0 — 5-Layer Cross-Platform Health Diagnostic CLI.
+ * Antigravity Custom Theme v2.1 — 5-Layer Cross-Platform Health Diagnostic CLI.
  * Usage: node scripts/doctor.js [--json] [--lang en|vi]
  *
  * Layers checked:
@@ -714,8 +714,8 @@ function printTable(results) {
     console.log('');
     console.log(
         msg(
-            'Antigravity Custom Theme v2.0 — Doctor Health Check',
-            'Antigravity Custom Theme v2.0 — Kiểm Tra Sức Khỏe (Doctor)'
+            'Antigravity Custom Theme v2.1 — Doctor Health Check',
+            'Antigravity Custom Theme v2.1 — Kiểm Tra Sức Khỏe (Doctor)'
         )
     );
     console.log('='.repeat(78));

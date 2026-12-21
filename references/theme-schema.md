@@ -65,7 +65,7 @@ v2.0 / v2.1 adds opt-in keys (all safe defaults = OFF / empty / preset):
 | `customVideo` | string | `""` | Filename stored in gitignored `user_media/` served by daemon Range server |
 | `ambientFx` | string | `"off"` | `"off"`, `"stardust"`, `"sakura"`, `"snow"`, `"cyber_rain"`, or `"aurora"` |
 | `ambientDensity` | string | `"medium"` | `"low"` (24), `"medium"` (45), or `"high"` (72) particle cap |
-| `composerAura` | boolean | `false` | Gentle >= 2.6s breathing aura on `.surface-composer[data-agy-working="1"]` |
+| `composerAura` | boolean | `false` | Gentle >= 2.8s breathing aura on `.surface-composer[data-agy-working="1"]` |
 | `typingSparks` | boolean | `false` | Pooled (<= 24) subtle keypress sparks inside `.surface-composer` |
 | `companionEnabled` | boolean | `false` | Enables reactive Agent Companion (`false` = 0 DOM nodes, 0 timers) |
 | `companionPreset` | string | `"astro_cat"` | Illustrated Anime 2D packs (`"lumina_chibi"`, `"kitsune_miko"`, `"astral_neko"`), `32×32` Pixel-Art packs (`"pixel_neko"`, `"pixel_bot"`, `"pixel_spirit"`), Cel-Shaded Chibi SVGs (`"astro_cat"`, `"cyber_fox"`, `"cosmic_wisp"`), `"builder"` (Cel-Shaded Chibi SVG Builder), or `"custom"` |
@@ -93,7 +93,7 @@ Used when `companionPreset` is `"builder"`. Renders a `128x128` Cel-Shaded Chibi
 | `mouth` | string | `"smile"`, `"cat"`, `"open"`, `"smirk"`, `"none"` |
 | `accessory` | string | `"none"`, `"headphones"`, `"halo"`, `"crown"`, `"glasses"`, `"bow"`, `"cap"` |
 | `bodyColor` | hex string | Primary character body fill color |
-| `accentColor` | hex string \| `""` | Accent fill/trim (`""` = Auto Theme primary color) |
+| `accentColor` | hex string \| `"theme"` \| `"none"` | Accent fill/trim (`"theme"` = Auto Theme primary color, `"none"` = neutral trim; `""` treated as `"theme"`) |
 | `cheekColor` | hex string | Cheek blush tint |
 | `customQuips` | string | Optional custom poke quips separated by `\|` or newlines (falls back to localized EN/VI quips when empty) |
 
@@ -112,9 +112,9 @@ Both builders emit an identical single-IIFE `dist/theme_payload.js` wrapping 9 m
 10. `engine/core.js` -> orchestrator & boot lifecycle
 
 Asset resolution rules:
-- Values under `wallpaper`, `sticker`, `cornerSvg`, `userAvatar`, and `agentAvatar` pointing to relative paths (under `themes/`) are inlined into `data:` URIs.
-- `.svg` files become URL-encoded `data:image/svg+xml,...`.
-- `build_payload.mjs` (pure Node.js >= 22) embeds raster assets directly as base64 `data:<mime>;base64,...`.
+- Values under `wallpaper`, `sticker`, `cornerSvg`, `userAvatar`, and `agentAvatar` pointing to relative paths (under `themes/`):
+  - `.svg` files are inlined directly as URL-encoded `data:image/svg+xml,...`.
+  - Raster wallpapers (`.webp`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.avif`) are **de-inlined by default** into `theme-asset://<filename>` tokens (keeping `dist/theme_payload.js` `< 400 KB`) and served read-only over loopback `GET /theme-assets/<filename>?t=<token>`. Pass `--inline-assets` to `build_payload.mjs` or `build_payload.py` to embed rasters as base64 `data:<mime>;base64,...` URIs instead.
 - `build_payload.py` additionally resizes rasters >`2560px` (`256px` for avatars) to WebP (`quality=88`) when Pillow is installed.
 - Leave `wallpaper` as `""` and supply `pureBg` for zero-image gradient presets.
 
@@ -125,6 +125,7 @@ Asset resolution rules:
   - `POST /upload?t=<token>&name=<safeName>` — 50 MB cap, strict `/^[a-zA-Z0-9._-]{1,120}$/` filename validation, allowlisted extensions (`.mp4`, `.webm`, `.webp`, `.gif`, `.png`, `.jpg`, `.jpeg`).
   - `GET /media/<filename>?t=<token>` — supports `HTTP 206 Partial Content` (`Range: bytes=start-end`) for smooth `<video>` looping/seeking.
   - `DELETE /media/<filename>?t=<token>` — deletes user-uploaded media from gitignored `user_media/`.
+  - `GET` / `HEAD /theme-assets/<filename>?t=<token>` — read-only route serving de-inlined preset wallpapers and theme assets from `<repo>/themes/assets/` resolved from `theme-asset://<filename>` via `AGY.resolveThemeAssetUrl(val)` (attaches `Content-Security-Policy: sandbox` on `.svg`, `Cache-Control: private, max-age=86400`, `X-Content-Type-Options: nosniff`, `405` on mutating methods).
   - `GET` / `HEAD /assets/companions/<pack>/<pose>.(webp|png|gif)?t=<token>` — read-only route serving bundled Anime Chibi companion sprite packs (`lumina_chibi`, `kitsune_miko`, `astral_neko` with `idle`/`working`/`done`/`sleeping` WebP poses) from `<repo>/assets/`. Enforces strict regex `/^companions\/[a-z0-9_-]{1,40}\/[a-z0-9_-]{1,40}\.(webp|png|gif)$/`, path confinement, `Cache-Control: private, max-age=86400`, `X-Content-Type-Options: nosniff`, and rejects `POST`/`DELETE` (`405 Method Not Allowed`). Resolved client-side via `AGY.resolveAssetUrl(relPath)`.
 
 ## Antigravity UI Targets Handled by `engine/`

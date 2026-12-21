@@ -348,6 +348,9 @@ describe('Config persistence hardening', () => {
             const a = canonicalJson({ b: 1, a: { d: 2, c: 3 } });
             const b = canonicalJson({ a: { c: 3, d: 2 }, b: 1 });
             assert.equal(a, b);
+            const protoInput = JSON.parse('{"__proto__":{"polluted":true},"a":1}');
+            assert.doesNotThrow(() => canonicalJson(protoInput));
+            assert.equal(({}).polluted, undefined);
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }

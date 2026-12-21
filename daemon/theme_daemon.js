@@ -2,12 +2,12 @@
 'use strict';
 
 /**
- * Antigravity Custom Theme Daemon v2.0 (Windows / macOS / Linux)
+ * Antigravity Custom Theme Daemon v2.1 (Windows / macOS / Linux)
  * - Connects to Antigravity CDP (DevToolsActivePort), injects dist/theme_payload.js,
  *   persists user theme preferences in theme_config.json, and hot-reloads on rebuild.
- * - Serves local user-uploaded media (mp4/webm/webp/gif/png/jpg) from <repo>/user_media/
- *   and read-only Anime Chibi companion assets from <repo>/assets/ over a loopback-only
- *   (127.0.0.1:0) tokenized HTTP Range server.
+ * - Serves local user-uploaded media (mp4/webm/webp/gif/png/jpg) from <repo>/user_media/,
+ *   de-inlined preset assets from <repo>/themes/assets/, and read-only Anime Chibi companion
+ *   assets from <repo>/assets/ over a loopback-only (127.0.0.1:0) tokenized HTTP Range server.
  */
 
 const crypto = require('crypto');
