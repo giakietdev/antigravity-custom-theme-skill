@@ -9,18 +9,68 @@
   const POKE_MS = 2800;
   const DEFAULT_SIZE = 68;
 
-  const ILLUSTRATED_PACKS = new Set(['lumina_chibi', 'kitsune_miko', 'astral_neko']);
-  const VALID_PRESETS = new Set([
+  const FALLBACK_ILLUSTRATED = new Set(['lumina_chibi', 'kitsune_miko', 'astral_neko']);
+  const FALLBACK_PIXEL = new Set(['pixel_neko', 'pixel_bot', 'pixel_spirit']);
+  const FALLBACK_PRESETS = new Set([
     'lumina_chibi', 'kitsune_miko', 'astral_neko',
+    'pixel_neko', 'pixel_bot', 'pixel_spirit',
     'astro_cat', 'cyber_fox', 'cosmic_wisp',
     'builder', 'custom'
   ]);
-  const PACK_FALLBACK_SVG = {
+  const FALLBACK_SVG_MAP = {
     lumina_chibi: 'cosmic_wisp',
     kitsune_miko: 'cyber_fox',
-    astral_neko: 'astro_cat'
+    astral_neko: 'astro_cat',
+    pixel_neko: 'astro_cat',
+    pixel_bot: 'astro_cat',
+    pixel_spirit: 'cosmic_wisp'
   };
   const PACK_POSES = ['idle', 'working', 'done', 'sleeping'];
+
+  function getPackInfo(id) {
+    if (Array.isArray(AGY.COMPANION_PACKS)) {
+      for (let i = 0; i < AGY.COMPANION_PACKS.length; i++) {
+        if (AGY.COMPANION_PACKS[i] && AGY.COMPANION_PACKS[i].id === id) return AGY.COMPANION_PACKS[i];
+      }
+      return null;
+    }
+    if (!FALLBACK_PRESETS.has(id)) return null;
+    const isIll = FALLBACK_ILLUSTRATED.has(id);
+    const isPix = FALLBACK_PIXEL.has(id);
+    return {
+      id,
+      kind: isIll ? 'illustrated' : isPix ? 'pixel' : (id === 'builder' || id === 'custom' ? id : 'svg'),
+      pixelated: isPix,
+      fallbackSvg: FALLBACK_SVG_MAP[id] || 'astro_cat'
+    };
+  }
+
+  function isValidPreset(id) {
+    return Boolean(getPackInfo(id));
+  }
+
+  function isIllustratedPack(id) {
+    const p = getPackInfo(id);
+    return Boolean(p && p.kind === 'illustrated');
+  }
+
+  function isPixelPack(id) {
+    const p = getPackInfo(id);
+    return Boolean(p && p.pixelated);
+  }
+
+  function getPackFallbackSvg(id) {
+    const p = getPackInfo(id);
+    return (p && p.fallbackSvg) || FALLBACK_SVG_MAP[id] || 'astro_cat';
+  }
+
+  function snapPixelSize(rawSize) {
+    return Math.max(48, Math.min(128, Math.round(rawSize / 16) * 16));
+  }
+
+  function getRenderedSize() {
+    return isPixelPack(preset) ? snapPixelSize(size) : size;
+  }
 
   const QUIPS = [
     'Zero live blur, silky FPS!',
@@ -132,7 +182,7 @@
   }
 
   function preloadIllustratedPack(packName) {
-    if (!ILLUSTRATED_PACKS.has(packName) || typeof Image === 'undefined') return;
+    if (!isIllustratedPack(packName) || typeof Image === 'undefined') return;
     const idleUrl = resolveAssetUrl(`companions/${packName}/idle.webp`);
     if (!idleUrl || preloadedPacks.has(idleUrl)) return;
     preloadedPacks.add(idleUrl);
@@ -357,7 +407,8 @@
     const textColor = t.uiTextColor || t.textColor || '#f1f5f9';
 
     el.textContent = `
-      #${ROOT_ID} { --agy-pet-primary:${primary}; --agy-pet-secondary:${secondary}; --agy-pet-size:${size}px; position:fixed; top:0; left:0; z-index:44; width:var(--agy-pet-size); height:var(--agy-pet-size); user-select:none; touch-action:none; pointer-events:auto; will-change:transform; }
+      #${ROOT_ID} { --agy-pet-primary:${primary}; --agy-pet-secondary:${secondary}; --agy-pet-size:${getRenderedSize()}px; position:fixed; top:0; left:0; z-index:44; width:var(--agy-pet-size); height:var(--agy-pet-size); user-select:none; touch-action:none; pointer-events:auto; will-change:transform; }
+      #${ROOT_ID}[data-pixel="1"] svg, #${ROOT_ID}[data-pixel="1"] .agy-pet-sprite { image-rendering:pixelated; shape-rendering:crispEdges; }
       #${ROOT_ID} .agy-pet-stage { position:relative; width:100%; height:100%; cursor:pointer; border:0; padding:0; background:transparent; display:block; }
       #${ROOT_ID} .agy-pet-stage:focus-visible { outline:2px solid var(--agy-pet-primary); outline-offset:2px; border-radius:12px; }
       #${ROOT_ID} .agy-pet-sprite { width:100%; height:100%; object-fit:contain; display:block; pointer-events:none; transform-origin:50% 92%; will-change:transform; }
@@ -427,7 +478,18 @@
         #${ROOT_ID}[data-mode="sleeping"] img.agy-pet-sprite { animation:agyPetSleepBreathe 4.2s ease-in-out infinite; }
         #${ROOT_ID}[data-mode="sleeping"] .agy-pet-sleep-bubble { animation:agyPetBubblePulse 3.2s ease-in-out infinite; }
         #${ROOT_ID}[data-mode="sleeping"] .agy-pet-zzz { animation:agyPetZzz 2.6s ease-in-out infinite; }
+
+        #${ROOT_ID}[data-pixel="1"][data-mode="idle"] .agy-pet-body { animation:agyPetPixelIdle 1.2s steps(2, end) infinite; }
+        #${ROOT_ID}[data-pixel="1"][data-mode="working"] .agy-pet-body { animation:agyPetPixelWork 0.56s steps(2, end) infinite; }
+        #${ROOT_ID}[data-pixel="1"][data-mode="done"] .agy-pet-body,
+        #${ROOT_ID}[data-pixel="1"][data-mode="poke"] .agy-pet-body { animation:agyPetPixelHop 0.64s steps(4, end) 2; }
+        #${ROOT_ID}[data-pixel="1"][data-mode="sleeping"] .agy-pet-body { animation:agyPetPixelSleep 1.8s steps(2, end) infinite; }
       }
+
+      @keyframes agyPetPixelIdle { 0%{transform:translate3d(0,0,0);} 50%{transform:translate3d(0,-2px,0);} 100%{transform:translate3d(0,0,0);} }
+      @keyframes agyPetPixelWork { 0%{transform:translate3d(0,0,0);} 50%{transform:translate3d(0,-4px,0);} 100%{transform:translate3d(0,0,0);} }
+      @keyframes agyPetPixelHop { 0%{transform:translate3d(0,0,0);} 25%{transform:translate3d(0,-6px,0);} 50%{transform:translate3d(0,-10px,0);} 75%{transform:translate3d(0,-4px,0);} 100%{transform:translate3d(0,0,0);} }
+      @keyframes agyPetPixelSleep { 0%{transform:translate3d(0,0,0);} 50%{transform:translate3d(0,2px,0);} 100%{transform:translate3d(0,0,0);} }
 
       @keyframes agyPetBreathe { 0%,100%{transform:translate3d(0,0,0) scale(1,1);} 50%{transform:translate3d(0,-2px,0) scale(1.025,0.975);} }
       @keyframes agyPetBlink { 0%,91%,100%{transform:scaleY(1);} 95%{transform:scaleY(0.1);} }
@@ -480,11 +542,11 @@
     const stage = document.querySelector(`#${ROOT_ID} .agy-pet-stage`);
     if (!stage) return;
 
-    if (ILLUSTRATED_PACKS.has(preset)) {
+    if (isIllustratedPack(preset)) {
       preloadIllustratedPack(preset);
       const pose = getPoseForMode(mode);
       const url = resolveAssetUrl(`companions/${preset}/${pose}.webp`);
-      const fallbackKey = PACK_FALLBACK_SVG[preset] || 'astro_cat';
+      const fallbackKey = getPackFallbackSvg(preset);
       if (!url) {
         renderFallbackSvg(stage, fallbackKey);
         return;
@@ -502,7 +564,7 @@
         const capturedPreset = preset;
         img.addEventListener('error', () => {
           if (preset === capturedPreset && stage.contains(img)) {
-            renderFallbackSvg(stage, PACK_FALLBACK_SVG[capturedPreset] || 'astro_cat');
+            renderFallbackSvg(stage, getPackFallbackSvg(capturedPreset));
           }
         });
         stage.appendChild(img);
@@ -510,6 +572,16 @@
       if (img.dataset.src !== url) {
         img.dataset.src = url;
         img.src = url;
+      }
+      return;
+    }
+
+    if (isPixelPack(preset) && AGY.mod.pixelCompanions && typeof AGY.mod.pixelCompanions.renderPixelSvg === 'function') {
+      delete stage.dataset.packPreset;
+      const key = `pixel:${preset}`;
+      if (stage.dataset.svgKey !== key || !stage.querySelector('svg') || stage.querySelector('img.agy-pet-sprite')) {
+        stage.dataset.svgKey = key;
+        stage.innerHTML = AGY.mod.pixelCompanions.renderPixelSvg(preset);
       }
       return;
     }
@@ -557,7 +629,7 @@
     mode = nextMode;
     const root = document.getElementById(ROOT_ID);
     if (root) root.dataset.mode = nextMode;
-    if (preset === 'custom' || ILLUSTRATED_PACKS.has(preset)) renderVisual();
+    if (preset === 'custom' || isIllustratedPack(preset)) renderVisual();
   }
 
   function resetSleepTimer() {
@@ -574,8 +646,9 @@
     const root = document.getElementById(ROOT_ID);
     if (!root) return;
     const vw = window.innerWidth || 1280, vh = window.innerHeight || 800;
-    const maxX = Math.max(8, vw - size - 8), maxY = Math.max(8, vh - size - 8);
-    let x = maxX - 14, y = Math.max(8, vh - size - 54);
+    const effSize = getRenderedSize();
+    const maxX = Math.max(8, vw - effSize - 8), maxY = Math.max(8, vh - effSize - 8);
+    let x = maxX - 14, y = Math.max(8, vh - effSize - 54);
 
     if (dock === 'composer') {
       const shell = document.querySelector('.agy-shell');
@@ -589,8 +662,8 @@
         }
         const r = composer.getBoundingClientRect();
         if (r.width > 40 && r.height > 10) {
-          x = clamp(r.right - size - 18, 8, maxX);
-          y = clamp(r.top - size + 10, 8, maxY);
+          x = clamp(r.right - effSize - 18, 8, maxX);
+          y = clamp(r.top - effSize + 10, 8, maxY);
         }
       }
     } else {
@@ -757,7 +830,7 @@
     if (!s.companionEnabled) { destroy(); return; }
 
     enabled = true;
-    preset = VALID_PRESETS.has(s.companionPreset) ? s.companionPreset : 'astro_cat';
+    preset = isValidPreset(s.companionPreset) ? s.companionPreset : 'astro_cat';
     dock = s.companionDock === 'corner' ? 'corner' : 'composer';
     size = clamp(parseInt(s.companionSize, 10) || DEFAULT_SIZE, 44, 128);
     quipsOn = s.companionQuips !== false;
@@ -770,7 +843,10 @@
     ensureStyle(theme);
     const root = mountRoot();
     if (!root) return;
-    root.style.setProperty('--agy-pet-size', `${size}px`);
+    const pixelMode = isPixelPack(preset);
+    if (pixelMode) root.dataset.pixel = '1';
+    else delete root.dataset.pixel;
+    root.style.setProperty('--agy-pet-size', `${getRenderedSize()}px`);
     refreshLocalizedAttrs(root);
     lastPosKey = '';
     renderVisual();

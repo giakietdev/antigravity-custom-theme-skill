@@ -8,8 +8,17 @@
 
   const AMBIENT_MODES = ['off', 'stardust', 'sakura', 'snow', 'cyber_rain', 'aurora'];
   const DENSITY_MODES = ['low', 'medium', 'high'];
-  const ANIME_COMPANION_PRESETS = ['lumina_chibi', 'kitsune_miko', 'astral_neko'];
-  const SVG_COMPANION_PRESETS = ['astro_cat', 'cyber_fox', 'cosmic_wisp', 'builder', 'custom'];
+  const FALLBACK_ANIME_PRESETS = ['lumina_chibi', 'kitsune_miko', 'astral_neko'];
+  const FALLBACK_PIXEL_PRESETS = ['pixel_neko', 'pixel_bot', 'pixel_spirit'];
+  const FALLBACK_SVG_PRESETS = ['astro_cat', 'cyber_fox', 'cosmic_wisp', 'builder', 'custom'];
+
+  function getCompanionGroupIds(group, fallback) {
+    if (Array.isArray(AGY.COMPANION_PACKS)) {
+      const ids = AGY.COMPANION_PACKS.filter((p) => p && p.group === group).map((p) => p.id);
+      if (ids.length > 0) return ids;
+    }
+    return fallback;
+  }
 
   const FONT_PRESETS = [
     { value: '', labelKey: 'app.fontSystem' },
@@ -172,6 +181,20 @@
         grid-template-columns: 210px minmax(0, 1fr);
         gap: 16px;
         align-items: start;
+      }
+      #${DIALOG_ID} .agy-pixel-thumb svg {
+        width: 48px;
+        height: 48px;
+        display: block;
+        image-rendering: pixelated;
+        shape-rendering: crispEdges;
+      }
+      #${DIALOG_ID} .agy-pixel-thumb .agy-expr-working,
+      #${DIALOG_ID} .agy-pixel-thumb .agy-expr-done,
+      #${DIALOG_ID} .agy-pixel-thumb .agy-expr-sleeping,
+      #${DIALOG_ID} .agy-pixel-thumb .agy-expr-poke,
+      #${DIALOG_ID} .agy-pixel-thumb .agy-pet-sparkles {
+        display: none;
       }
       #${DIALOG_ID} #agy-builder-preview-stage {
         position: relative;
@@ -1180,6 +1203,10 @@
     const safeUrl = AGY.safeCssUrl;
     const checkSvg = AGY.CHECK_SVG || '✓';
     const customSlots = st.companionCustom || { idle: '', working: '', done: '' };
+    const animePresets = getCompanionGroupIds('anime2d', FALLBACK_ANIME_PRESETS);
+    const pixelPresets = getCompanionGroupIds('pixel32', FALLBACK_PIXEL_PRESETS);
+    const svgPresets = getCompanionGroupIds('svg', FALLBACK_SVG_PRESETS);
+    const pixMod = AGY.mod.pixelCompanions || null;
 
     return `
       <div style="border:1px solid ${c.accentBorder};background:${c.cardBg};border-radius:12px;padding:15px 18px;margin-bottom:16px;display:flex;flex-direction:column;gap:14px;">
@@ -1200,7 +1227,7 @@
             <span style="font-size:10px;font-weight:600;padding:1.5px 7px;border-radius:9999px;background:${c.btnBg};border:1px solid ${c.accentBorder};color:${c.primary};">${esc(t('comp.badge.anime2d'))}</span>
           </div>
           <div class="agy-grid-3">
-            ${ANIME_COMPANION_PRESETS.map((key) => {
+            ${animePresets.map((key) => {
               const isSel = st.companionPreset === key;
               const thumbUrl = typeof AGY.resolveAssetUrl === 'function'
                 ? AGY.resolveAssetUrl(`companions/${key}/idle.webp`)
@@ -1230,9 +1257,40 @@
         </div>
 
         <div>
+          <div style="font-size:12.5px;font-weight:600;color:${c.label};margin-bottom:8px;display:flex;align-items:center;gap:6px;">
+            <span>${esc(t('comp.group.pixel'))}</span>
+            <span style="font-size:10px;font-weight:600;padding:1.5px 7px;border-radius:9999px;background:${c.btnBg};border:1px solid ${c.accentBorder};color:${c.secondary};">${esc(t('comp.badge.pixel32'))}</span>
+          </div>
+          <div class="agy-grid-3">
+            ${pixelPresets.map((key) => {
+              const isSel = st.companionPreset === key;
+              const labelText = t(`comp.preset.${key}.label`);
+              const svgThumb = pixMod && typeof pixMod.renderPixelSvg === 'function' ? pixMod.renderPixelSvg(key) : '';
+              return `
+                <div class="agy-comp-card" data-preset="${esc(key)}" style="border-radius:11px;border:${isSel ? c.cardSelBorder : '1px solid ' + c.border};background:${isSel ? c.cardSelBg : c.inputBg};padding:11px 12px;cursor:pointer;display:flex;flex-direction:column;gap:8px;transition:border-color 0.15s ease;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                    <div class="agy-pixel-thumb" style="width:52px;height:52px;border-radius:10px;border:1px solid ${c.border};background:${c.btnBg};display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;--agy-pet-primary:${esc(c.primary)};--agy-pet-secondary:${esc(c.secondary)};">
+                      ${svgThumb}
+                    </div>
+                    <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
+                      <span style="font-size:10px;font-weight:600;padding:1.5px 7px;border-radius:9999px;background:${c.btnBg};border:1px solid ${c.accentBorder};color:${c.secondary};white-space:nowrap;">${esc(t('comp.badge.pixel32'))}</span>
+                      <span style="color:${c.primary};min-height:16px;">${isSel ? checkSvg : ''}</span>
+                    </div>
+                  </div>
+                  <div>
+                    <div style="font-size:12.5px;font-weight:600;color:${c.text};line-height:1.25;">${esc(labelText)}</div>
+                    <div style="font-size:11px;color:${c.muted};margin-top:3px;line-height:1.35;">${esc(t(`comp.preset.${key}.desc`))}</div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <div>
           <div style="font-size:12.5px;font-weight:600;color:${c.label};margin-bottom:8px;">${esc(t('comp.group.svg'))}</div>
           <div class="agy-grid-2">
-            ${SVG_COMPANION_PRESETS.map((key) => {
+            ${svgPresets.map((key) => {
               const isSel = st.companionPreset === key;
               return `
                 <div class="agy-comp-card" data-preset="${esc(key)}" style="border-radius:11px;border:${isSel ? c.cardSelBorder : '1px solid ' + c.border};background:${isSel ? c.cardSelBg : c.inputBg};padding:11px 13px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px;">

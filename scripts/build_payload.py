@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Compile themes/themes.json + engine/{i18n,palette,char_builder,fx_ambient,companion,studio,core}.js
+Compile themes/themes.json + engine/{i18n,palette,host_bridge,char_builder,fx_ambient,pixel_companions,companion,studio,core}.js
 into a single-IIFE dist/theme_payload.js.
 Inlines local SVG and raster wallpaper assets (compressing >2560px rasters and
 >256px avatars to WebP when Pillow is available) so the CDP runtime payload stays self-contained.
@@ -30,8 +30,10 @@ SAFE_THEME_RASTER_RE = re.compile(r"^[a-zA-Z0-9._-]{1,120}\.(webp|png|jpg|jpeg|g
 MODULE_ORDER = (
     "i18n.js",
     "palette.js",
+    "host_bridge.js",
     "char_builder.js",
     "fx_ambient.js",
+    "pixel_companions.js",
     "companion.js",
     "studio.js",
     "core.js",
@@ -340,7 +342,7 @@ def build_payload(
 def main() -> int:
     repo_root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(
-        description="Compile themes.json + engine/{i18n,palette,char_builder,fx_ambient,companion,studio,core}.js -> dist/theme_payload.js"
+        description="Compile themes.json + engine/{i18n,palette,host_bridge,char_builder,fx_ambient,pixel_companions,companion,studio,core}.js -> dist/theme_payload.js"
     )
     parser.add_argument("--themes", type=Path, default=repo_root / "themes" / "themes.json")
     parser.add_argument("--engine-dir", type=Path, default=repo_root / "engine")

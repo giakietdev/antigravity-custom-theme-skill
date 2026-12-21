@@ -55,10 +55,17 @@
 
   const VALID_AMBIENT_FX = new Set(['off', 'stardust', 'sakura', 'snow', 'cyber_rain', 'aurora']);
   const VALID_DENSITY = new Set(['low', 'medium', 'high']);
-  const VALID_COMPANION_PRESET = new Set([
+  const FALLBACK_COMPANION_PRESET = new Set([
     'lumina_chibi', 'kitsune_miko', 'astral_neko',
+    'pixel_neko', 'pixel_bot', 'pixel_spirit',
     'astro_cat', 'cyber_fox', 'cosmic_wisp', 'builder', 'custom'
   ]);
+  function isValidCompanionPreset(id) {
+    if (Array.isArray(_AGY.COMPANION_PACKS)) {
+      return _AGY.COMPANION_PACKS.some((p) => p && p.id === id);
+    }
+    return FALLBACK_COMPANION_PRESET.has(id);
+  }
   const VALID_COMPANION_DOCK = new Set(['composer', 'corner']);
   const VALID_MEDIA_EXTS = new Set(['.mp4', '.webm', '.webp', '.gif', '.png', '.jpg', '.jpeg']);
   const SAFE_THEME_ASSET_RE = /^[a-zA-Z0-9._-]{1,120}\.(webp|png|jpg|jpeg|gif|avif|svg)$/;
@@ -254,7 +261,7 @@
 
     const companionEnabled = readBool(STORAGE_COMPANION_ENABLED, init.companionEnabled, false);
     const rawPreset = String(localStorage.getItem(STORAGE_COMPANION_PRESET) ?? init.companionPreset ?? 'astro_cat');
-    const companionPreset = VALID_COMPANION_PRESET.has(rawPreset) ? rawPreset : 'astro_cat';
+    const companionPreset = isValidCompanionPreset(rawPreset) ? rawPreset : 'astro_cat';
     const rawDock = String(localStorage.getItem(STORAGE_COMPANION_DOCK) ?? init.companionDock ?? 'composer');
     const companionDock = VALID_COMPANION_DOCK.has(rawDock) ? rawDock : 'composer';
     const companionSize = clampInt(localStorage.getItem(STORAGE_COMPANION_SIZE) ?? init.companionSize, 44, 128, 68);
@@ -312,7 +319,7 @@
     const typingSparks = Boolean(raw.typingSparks);
 
     const companionEnabled = Boolean(raw.companionEnabled);
-    const companionPreset = VALID_COMPANION_PRESET.has(raw.companionPreset) ? raw.companionPreset : 'astro_cat';
+    const companionPreset = isValidCompanionPreset(raw.companionPreset) ? raw.companionPreset : 'astro_cat';
     const companionDock = VALID_COMPANION_DOCK.has(raw.companionDock) ? raw.companionDock : 'composer';
     const companionSize = clampInt(raw.companionSize, 44, 128, 68);
     const companionQuips = raw.companionQuips !== undefined ? Boolean(raw.companionQuips) : true;
