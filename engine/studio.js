@@ -4,6 +4,7 @@
   const DIALOG_ID = 'agy-custom-theme-modal-dialog';
   const STYLE_ID = 'agy-studio-style';
   const HINT_STORAGE_KEY = 'agy_studio_hint_dismissed_v4';
+  const SCENE_SNAPSHOT_KEY = 'agy_last_visual_profile_v5';
 
   const AMBIENT_MODES = ['off', 'stardust', 'sakura', 'snow', 'cyber_rain', 'aurora'];
   const DENSITY_MODES = ['low', 'medium', 'high'];
@@ -339,6 +340,7 @@
           <button id="agy-theme-modal-close-btn" type="button" aria-label="${AGY.escapeHtml(t('studio.closeAria'))}" style="cursor:pointer;width:30px;height:30px;border-radius:8px;font-size:15px;display:flex;align-items:center;justify-content:center;">✕</button>
         </div>
       </div>
+      <div id="agy-scene-bar" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 22px;border-bottom:1px solid rgba(255,255,255,0.08);flex-wrap:wrap;"></div>
       <div id="agy-theme-modal-body" style="flex:1;overflow-y:auto;min-height:0;"></div>
     `;
     document.body.appendChild(dialog);
@@ -451,7 +453,7 @@
     tabsEl.setAttribute('aria-label', t('studio.sectionsAria'));
     tabsEl.style.background = c.tabTrack;
     tabsEl.style.border = `1px solid ${c.border}`;
-    const fxActive = st.ambientFx !== 'off' || st.composerAura || st.typingSparks;
+    const fxActive = st.ambientFx !== 'off' || st.composerAura || st.typingSparks || st.horizonGlow;
     const compActive = Boolean(st.companionEnabled);
     const tabs = [
       { id: 'appearance', label: t('studio.tab.appearance'), dot: false },
@@ -478,6 +480,147 @@
         }
       });
     });
+
+    renderSceneBar(dialog, st, c);
+  }
+
+  function deriveActiveScene(st) {
+    if (
+      st.colorMode === 'follow_host' &&
+      !st.wpEnabled &&
+      st.ambientFx === 'off' &&
+      !st.composerAura &&
+      !st.typingSparks &&
+      !st.horizonGlow &&
+      !st.companionEnabled
+    ) {
+      return 'silent_eco';
+    }
+    if (
+      st.wpEnabled &&
+      st.ambientFx === 'off' &&
+      !st.composerAura &&
+      !st.typingSparks &&
+      st.horizonGlow &&
+      !st.companionEnabled
+    ) {
+      return 'deep_focus';
+    }
+    if (
+      st.colorMode === 'preset' &&
+      st.wpEnabled &&
+      (st.ambientFx !== 'off' || st.composerAura || st.companionEnabled)
+    ) {
+      return 'full_visuals';
+    }
+    return '';
+  }
+
+  function readVisualSnapshot() {
+    try {
+      const raw = localStorage.getItem(SCENE_SNAPSHOT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    } catch (e) {}
+    return null;
+  }
+
+  function saveVisualSnapshotIfRich(st) {
+    const isRich = st.colorMode === 'preset' && (st.ambientFx !== 'off' || st.composerAura || st.typingSparks || st.companionEnabled);
+    if (!isRich && readVisualSnapshot()) return;
+    try {
+      localStorage.setItem(SCENE_SNAPSHOT_KEY, JSON.stringify({
+        colorMode: st.colorMode,
+        wpEnabled: Boolean(st.wpEnabled),
+        ambientFx: st.ambientFx,
+        composerAura: Boolean(st.composerAura),
+        typingSparks: Boolean(st.typingSparks),
+        horizonGlow: Boolean(st.horizonGlow),
+        companionEnabled: Boolean(st.companionEnabled)
+      }));
+    } catch (e) {}
+  }
+
+  function applyScenePreset(sceneId) {
+    const cur = AGY.getState();
+    let patch = null;
+    if (sceneId === 'full_visuals') {
+      const snap = readVisualSnapshot();
+      patch = snap
+        ? {
+            colorMode: snap.colorMode === 'follow_host' ? 'follow_host' : 'preset',
+            wpEnabled: snap.wpEnabled !== undefined ? Boolean(snap.wpEnabled) : true,
+            ambientFx: snap.ambientFx || 'stardust',
+            composerAura: snap.composerAura !== undefined ? Boolean(snap.composerAura) : true,
+            typingSparks: Boolean(snap.typingSparks),
+            horizonGlow: snap.horizonGlow !== undefined ? Boolean(snap.horizonGlow) : true,
+            companionEnabled: snap.companionEnabled !== undefined ? Boolean(snap.companionEnabled) : true
+          }
+        : {
+            colorMode: 'preset',
+            wpEnabled: true,
+            ambientFx: 'stardust',
+            composerAura: true,
+            horizonGlow: true,
+            companionEnabled: true
+          };
+    } else if (sceneId === 'deep_focus') {
+      saveVisualSnapshotIfRich(cur);
+      patch = {
+        wpEnabled: true,
+        ambientFx: 'off',
+        composerAura: false,
+        typingSparks: false,
+        horizonGlow: true,
+        companionEnabled: false
+      };
+    } else if (sceneId === 'silent_eco') {
+      saveVisualSnapshotIfRich(cur);
+      patch = {
+        colorMode: 'follow_host',
+        wpEnabled: false,
+        ambientFx: 'off',
+        composerAura: false,
+        typingSparks: false,
+        horizonGlow: false,
+        companionEnabled: false
+      };
+    }
+    if (!patch) return cur;
+    return AGY.applyTheme(patch);
+  }
+
+  function renderSceneBar(dialog, st, c) {
+    const bar = dialog.querySelector('#agy-scene-bar');
+    if (!bar) return;
+    bar.style.borderBottomColor = c.divider;
+    bar.style.background = c.tabTrack;
+    const activeScene = deriveActiveScene(st);
+    const items = [
+      { id: 'full_visuals', key: 'full' },
+      { id: 'deep_focus', key: 'focus' },
+      { id: 'silent_eco', key: 'eco' }
+    ];
+    bar.innerHTML = `
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <span style="font-size:11.5px;font-weight:600;color:${c.muted};">${AGY.escapeHtml(t('scene.label'))}</span>
+        ${items.map((item) => {
+          const sel = activeScene === item.id;
+          return `<button class="agy-scene-btn agy-pill-btn" type="button" data-scene="${item.id}" title="${AGY.escapeHtml(t(`scene.${item.key}.desc`))}" aria-pressed="${sel ? 'true' : 'false'}" style="background:${sel ? c.primary : c.btnBg};color:${sel ? '#090d16' : c.text};border:1px solid ${sel ? c.primary : c.border};font-weight:${sel ? '600' : '500'};">${AGY.escapeHtml(t(`scene.${item.key}.label`))}</button>`;
+        }).join('')}
+      </div>
+    `;
+    bar.querySelectorAll('.agy-scene-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sid = btn.dataset.scene;
+        const keyMap = { full_visuals: 'full', deep_focus: 'focus', silent_eco: 'eco' };
+        if (sid && keyMap[sid]) {
+          applyScenePreset(sid);
+          setStatus(t('status.sceneApplied', { name: t(`scene.${keyMap[sid]}.label`) }), false);
+        }
+      });
+    });
   }
 
   function renderAppearanceTab(st, theme, c) {
@@ -496,6 +639,15 @@
     const wpUrl = st.customWp || resolveThemeWp(theme.wallpaper) || '';
     const hasMediaApi = Boolean(window.__AGY_MEDIA_API__ && window.__AGY_MEDIA_API__.baseUrl);
     const isPresetFont = FONT_PRESETS.some((f) => f.value === st.chatFont);
+    const hb = AGY.mod.hostBridge || null;
+    const detectedModel = hb && typeof hb.getDetectedModel === 'function' ? hb.getDetectedModel() : '';
+    const liveAccent = hb && typeof hb.getActiveAccent === 'function' ? hb.getActiveAccent() : null;
+    const radiusQuickPills = [
+      { val: 0, label: t('app.radius.auto') },
+      { val: 6, label: t('app.radius.sharp') },
+      { val: 14, label: t('app.radius.balanced') },
+      { val: 20, label: t('app.radius.soft') }
+    ];
 
     return `
       ${showHint ? `
@@ -508,6 +660,38 @@
           </div>
         </div>
       ` : ''}
+
+      <div style="border:1px solid ${c.accentBorder};background:${c.cardBg};border-radius:12px;padding:14px 18px;margin-bottom:16px;display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+          <div>
+            <div style="font-size:14px;font-weight:600;color:${c.heading};margin-bottom:2px;">${esc(t('app.colorSourceTitle'))}</div>
+            <div style="font-size:12px;color:${c.muted};">${esc(t('app.colorSourceDesc'))}</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button class="agy-color-mode-btn agy-btn" type="button" data-mode="preset" style="background:${st.colorMode !== 'follow_host' ? c.primary : c.btnBg};color:${st.colorMode !== 'follow_host' ? '#090d16' : c.text};border:1px solid ${st.colorMode !== 'follow_host' ? c.primary : c.border};font-weight:${st.colorMode !== 'follow_host' ? '600' : '500'};">${esc(t('app.colorMode.preset'))}</button>
+            <button class="agy-color-mode-btn agy-btn" type="button" data-mode="follow_host" style="background:${st.colorMode === 'follow_host' ? c.primary : c.btnBg};color:${st.colorMode === 'follow_host' ? '#090d16' : c.text};border:1px solid ${st.colorMode === 'follow_host' ? c.primary : c.border};font-weight:${st.colorMode === 'follow_host' ? '600' : '500'};">${esc(t('app.colorMode.follow_host'))}</button>
+          </div>
+        </div>
+        ${st.colorMode === 'follow_host' ? `
+          <div style="font-size:11.5px;color:${c.label};padding:6px 10px;border-radius:8px;background:${c.inputBg};border:1px solid ${c.border};">
+            ${esc(t('app.followHostNote'))}
+          </div>
+        ` : ''}
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding-top:8px;border-top:1px solid ${c.divider};">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:12.5px;font-weight:600;color:${c.label};">${esc(t('app.accentModeTitle'))}</span>
+            <button class="agy-accent-mode-btn agy-pill-btn" type="button" data-mode="theme" style="background:${st.accentMode !== 'follow_model' ? c.primary : c.btnBg};color:${st.accentMode !== 'follow_model' ? '#090d16' : c.text};border:1px solid ${st.accentMode !== 'follow_model' ? c.primary : c.border};font-weight:${st.accentMode !== 'follow_model' ? '600' : '500'};">${esc(t('app.accentMode.theme'))}</button>
+            <button class="agy-accent-mode-btn agy-pill-btn" type="button" data-mode="follow_model" style="background:${st.accentMode === 'follow_model' ? c.primary : c.btnBg};color:${st.accentMode === 'follow_model' ? '#090d16' : c.text};border:1px solid ${st.accentMode === 'follow_model' ? c.primary : c.border};font-weight:${st.accentMode === 'follow_model' ? '600' : '500'};">${esc(t('app.accentMode.follow_model'))}</button>
+          </div>
+          ${st.accentMode === 'follow_model' ? `
+            <div style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:${c.label};">
+              <span style="width:11px;height:11px;border-radius:9999px;background:${esc((liveAccent && liveAccent.primary) || c.primary)};border:1px solid ${c.border};"></span>
+              <span style="width:11px;height:11px;border-radius:9999px;background:${esc((liveAccent && liveAccent.secondary) || c.secondary)};border:1px solid ${c.border};"></span>
+              <span>${esc(detectedModel ? t('app.modelDetected', { model: detectedModel }) : t('app.modelWaiting'))}</span>
+            </div>
+          ` : ''}
+        </div>
+      </div>
 
       <div style="border:1px solid ${c.accentBorder};background:${c.cardBg};border-radius:12px;padding:16px 18px;margin-bottom:16px;display:flex;flex-direction:column;gap:12px;">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;">
@@ -729,6 +913,12 @@
             <input id="agy-bubble-rad" type="range" min="5" max="20" value="${st.bubbleRadius >= 6 ? st.bubbleRadius : 5}" style="width:82px;cursor:pointer;accent-color:${c.primary};height:5px;" />
             <span id="agy-bubble-rad-val" style="min-width:36px;color:${c.text};">${esc(st.bubbleRadius >= 6 ? st.bubbleRadius + 'px' : t('app.auto'))}</span>
           </label>
+          <div style="display:inline-flex;align-items:center;gap:4px;">
+            ${radiusQuickPills.map((p) => {
+              const sel = st.bubbleRadius === p.val;
+              return `<button class="agy-radius-pill agy-pill-btn" type="button" data-radius="${p.val}" style="padding:2px 8px;font-size:11px;background:${sel ? c.primary : c.btnBg};color:${sel ? '#090d16' : c.text};border:1px solid ${sel ? c.primary : c.border};font-weight:${sel ? '600' : '500'};">${esc(p.label)}</button>`;
+            }).join('')}
+          </div>
         </div>
         <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding-top:10px;border-top:1px solid ${c.divider};">
           <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:${c.text};cursor:pointer;font-weight:500;">
@@ -819,6 +1009,17 @@
           <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:${c.text};cursor:pointer;">
             <input id="agy-sparks-toggle" type="checkbox" ${st.typingSparks ? 'checked' : ''} style="accent-color:${c.primary};cursor:pointer;width:16px;height:16px;" />
             <span>${esc(st.typingSparks ? t('app.on') : t('app.off'))}</span>
+          </label>
+        </div>
+        <div style="height:1px;background:${c.divider};"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+          <div>
+            <div style="font-size:14px;font-weight:600;color:${c.heading};margin-bottom:2px;">${esc(t('fx.horizonTitle'))}</div>
+            <div style="font-size:12px;color:${c.muted};">${esc(t('fx.horizonDesc'))}</div>
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:${c.text};cursor:pointer;">
+            <input id="agy-horizon-toggle" type="checkbox" ${st.horizonGlow ? 'checked' : ''} style="accent-color:${c.primary};cursor:pointer;width:16px;height:16px;" />
+            <span>${esc(st.horizonGlow ? t('app.on') : t('app.off'))}</span>
           </label>
         </div>
       </div>
@@ -1148,6 +1349,10 @@
     if (Object.keys(allowed).length === 0) {
       throw new Error(t('status.noRecognizedFields'));
     }
+    // Default omitted v2.1 keys so legacy v1/v2.0 packs are never hijacked by Follow Host/Model
+    if (allowed.colorMode === undefined) allowed.colorMode = 'preset';
+    if (allowed.accentMode === undefined) allowed.accentMode = 'theme';
+    if (allowed.horizonGlow === undefined) allowed.horizonGlow = false;
     AGY.applyTheme(allowed);
   }
 
@@ -1168,6 +1373,22 @@
     if (gotoComp) gotoComp.addEventListener('click', () => { activeTab = 'companion'; statusBanner = ''; render(true); });
     const dismissBtn = body.querySelector('#agy-hint-dismiss');
     if (dismissBtn) dismissBtn.addEventListener('click', () => { dismissHint(); render(false); });
+
+    body.querySelectorAll('.agy-color-mode-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.mode === 'follow_host' ? 'follow_host' : 'preset';
+        AGY.applyTheme({ colorMode: mode });
+        render(false);
+      });
+    });
+
+    body.querySelectorAll('.agy-accent-mode-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.mode === 'follow_model' ? 'follow_model' : 'theme';
+        AGY.applyTheme({ accentMode: mode });
+        render(false);
+      });
+    });
 
     const wpToggle = body.querySelector('#agy-wp-toggle');
     if (wpToggle) wpToggle.addEventListener('change', (e) => AGY.applyTheme({ wpEnabled: e.target.checked }));
@@ -1441,6 +1662,15 @@
       });
     }
 
+    body.querySelectorAll('.agy-radius-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = parseInt(btn.dataset.radius, 10);
+        const eff = Number.isFinite(val) && val >= 6 ? val : 0;
+        AGY.applyTheme({ bubbleRadius: eff });
+        render(false);
+      });
+    });
+
     const autoSchemeToggle = body.querySelector('#agy-auto-scheme-toggle');
     if (autoSchemeToggle) {
       autoSchemeToggle.addEventListener('change', (e) => {
@@ -1518,6 +1748,14 @@
     if (sparksToggle) {
       sparksToggle.addEventListener('change', (e) => {
         AGY.applyTheme({ typingSparks: e.target.checked });
+        render(false);
+      });
+    }
+
+    const horizonToggle = body.querySelector('#agy-horizon-toggle');
+    if (horizonToggle) {
+      horizonToggle.addEventListener('change', (e) => {
+        AGY.applyTheme({ horizonGlow: e.target.checked });
         render(false);
       });
     }
@@ -1796,6 +2034,7 @@
         const stNow = AGY.getState();
         const pack = {
           version: 2,
+          schema: '2.1',
           exportedAt: new Date().toISOString(),
           config: stNow
         };
@@ -1823,7 +2062,7 @@
 
     if (exportBtn) {
       exportBtn.addEventListener('click', () => {
-        const json = JSON.stringify({ version: 2, config: AGY.getState() }, null, 2);
+        const json = JSON.stringify({ version: 2, schema: '2.1', config: AGY.getState() }, null, 2);
         if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
           navigator.clipboard.writeText(json).then(() => {
             exportBtn.textContent = t('pack.copied');
@@ -2005,5 +2244,5 @@
     if (style) style.remove();
   }
 
-  AGY.mod.studio = { open, close, toggle, sync, destroy };
+  AGY.mod.studio = { open, close, toggle, sync, destroy, applyScenePreset, applyImportedConfigText };
 })();
