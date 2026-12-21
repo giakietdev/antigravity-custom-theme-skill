@@ -36,6 +36,9 @@
   const STORAGE_NIGHT_THEME = 'agy_night_theme_v4';
   const STORAGE_LANGUAGE = 'agy_language_v4';
   const STORAGE_COMPANION_CHAR = 'agy_companion_char_v4';
+  const STORAGE_COLOR_MODE = 'agy_color_mode_v5';
+  const STORAGE_ACCENT_MODE = 'agy_accent_mode_v5';
+  const STORAGE_HORIZON_GLOW = 'agy_horizon_glow_v5';
 
   const ALL_STORAGE_KEYS = [
     STORAGE_THEME, STORAGE_BUBBLE, STORAGE_INPUT, STORAGE_DIMMING, STORAGE_WP_ENABLED,
@@ -46,7 +49,8 @@
     STORAGE_COMPANION_PRESET, STORAGE_COMPANION_DOCK, STORAGE_COMPANION_SIZE,
     STORAGE_COMPANION_QUIPS, STORAGE_COMPANION_CUSTOM, STORAGE_CHAT_FONT,
     STORAGE_CHAT_FONT_SIZE, STORAGE_BUBBLE_RADIUS, STORAGE_AUTO_SCHEME,
-    STORAGE_DAY_THEME, STORAGE_NIGHT_THEME, STORAGE_LANGUAGE, STORAGE_COMPANION_CHAR
+    STORAGE_DAY_THEME, STORAGE_NIGHT_THEME, STORAGE_LANGUAGE, STORAGE_COMPANION_CHAR,
+    STORAGE_COLOR_MODE, STORAGE_ACCENT_MODE, STORAGE_HORIZON_GLOW
   ];
 
   const VALID_AMBIENT_FX = new Set(['off', 'stardust', 'sakura', 'snow', 'cyber_rain', 'aurora']);
@@ -75,7 +79,8 @@
     'customPalette', 'customVideo', 'ambientFx', 'ambientDensity', 'composerAura',
     'typingSparks', 'companionEnabled', 'companionPreset', 'companionDock',
     'companionSize', 'companionQuips', 'companionCustom', 'companionChar', 'chatFont',
-    'chatFontSize', 'bubbleRadius', 'autoColorScheme', 'dayTheme', 'nightTheme', 'language'
+    'chatFontSize', 'bubbleRadius', 'autoColorScheme', 'dayTheme', 'nightTheme', 'language',
+    'colorMode', 'accentMode', 'horizonGlow'
   ];
 
   const CHECK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
@@ -269,6 +274,11 @@
     const dayTheme = resolveThemeKey(localStorage.getItem(STORAGE_DAY_THEME) || init.dayTheme, defaultDay);
     const nightTheme = resolveThemeKey(localStorage.getItem(STORAGE_NIGHT_THEME) || init.nightTheme, defaultNight);
     const language = sanitizeLanguage(localStorage.getItem(STORAGE_LANGUAGE) ?? init.language ?? 'en');
+    const rawColorMode = String(localStorage.getItem(STORAGE_COLOR_MODE) ?? init.colorMode ?? 'preset');
+    const colorMode = rawColorMode === 'follow_host' ? 'follow_host' : 'preset';
+    const rawAccentMode = String(localStorage.getItem(STORAGE_ACCENT_MODE) ?? init.accentMode ?? 'theme');
+    const accentMode = rawAccentMode === 'follow_model' ? 'follow_model' : 'theme';
+    const horizonGlow = readBool(STORAGE_HORIZON_GLOW, init.horizonGlow, false);
 
     return {
       themeName, bubbleName, inputStyle, dimming, wpEnabled, customWp,
@@ -276,7 +286,8 @@
       customPalette, customVideo, ambientFx, ambientDensity, composerAura,
       typingSparks, companionEnabled, companionPreset, companionDock,
       companionSize, companionQuips, companionCustom, companionChar, chatFont,
-      chatFontSize, bubbleRadius, autoColorScheme, dayTheme, nightTheme, language
+      chatFontSize, bubbleRadius, autoColorScheme, dayTheme, nightTheme, language,
+      colorMode, accentMode, horizonGlow
     };
   }
 
@@ -320,6 +331,9 @@
     const dayTheme = resolveThemeKey(raw.dayTheme, defaultDay);
     const nightTheme = resolveThemeKey(raw.nightTheme, defaultNight);
     const language = sanitizeLanguage(raw.language);
+    const colorMode = raw.colorMode === 'follow_host' ? 'follow_host' : 'preset';
+    const accentMode = raw.accentMode === 'follow_model' ? 'follow_model' : 'theme';
+    const horizonGlow = Boolean(raw.horizonGlow);
 
     return {
       themeName, bubbleName, inputStyle, dimming, wpEnabled, customWp,
@@ -327,7 +341,8 @@
       customPalette, customVideo, ambientFx, ambientDensity, composerAura,
       typingSparks, companionEnabled, companionPreset, companionDock,
       companionSize, companionQuips, companionCustom, companionChar, chatFont,
-      chatFontSize, bubbleRadius, autoColorScheme, dayTheme, nightTheme, language
+      chatFontSize, bubbleRadius, autoColorScheme, dayTheme, nightTheme, language,
+      colorMode, accentMode, horizonGlow
     };
   }
 
@@ -337,6 +352,9 @@
 
   function getEffectiveTheme(stOverride) {
     const st = stOverride || getState();
+    if (st.colorMode === 'follow_host' && _AGY.mod.hostBridge && typeof _AGY.mod.hostBridge.readHostTheme === 'function') {
+      try { return _AGY.mod.hostBridge.readHostTheme(); } catch (e) {}
+    }
     const base = THEMES[st.themeName] || THEMES[DEFAULT_THEME_KEY] || {};
     if (shouldApplyCustomPalette(st, base)) {
       return { ...base, ...st.customPalette };
@@ -632,6 +650,9 @@
       if (overrides.dayTheme !== undefined) localStorage.setItem(STORAGE_DAY_THEME, st.dayTheme);
       if (overrides.nightTheme !== undefined) localStorage.setItem(STORAGE_NIGHT_THEME, st.nightTheme);
       if (overrides.language !== undefined) localStorage.setItem(STORAGE_LANGUAGE, st.language);
+      if (overrides.colorMode !== undefined) localStorage.setItem(STORAGE_COLOR_MODE, st.colorMode);
+      if (overrides.accentMode !== undefined) localStorage.setItem(STORAGE_ACCENT_MODE, st.accentMode);
+      if (overrides.horizonGlow !== undefined) localStorage.setItem(STORAGE_HORIZON_GLOW, String(st.horizonGlow));
     } catch (e) {}
 
     if (opts && opts.persist === false) return;
@@ -662,6 +683,7 @@
     }
     try {
       ALL_STORAGE_KEYS.forEach((k) => localStorage.removeItem(k));
+      localStorage.removeItem('agy_last_visual_profile_v5');
     } catch (e) {}
     const defaultDay = THEMES['Porcelain Daylight'] ? 'Porcelain Daylight' : DEFAULT_THEME_KEY;
     const defaultNight = THEMES['WLOP Cosmic'] ? 'WLOP Cosmic' : DEFAULT_THEME_KEY;
@@ -696,7 +718,10 @@
       autoColorScheme: false,
       dayTheme: defaultDay,
       nightTheme: defaultNight,
-      language: 'en'
+      language: 'en',
+      colorMode: 'preset',
+      accentMode: 'theme',
+      horizonGlow: false
     });
   }
 
@@ -707,14 +732,19 @@
       _AGY.setLang(st.language);
     }
 
+    const isFollowHost = st.colorMode === 'follow_host';
     const baseMainTheme = THEMES[st.themeName] || THEMES[DEFAULT_THEME_KEY] || {};
-    const applyPal = shouldApplyCustomPalette(st, baseMainTheme);
-    const mainTheme = applyPal ? { ...baseMainTheme, ...st.customPalette } : baseMainTheme;
+    const applyPal = !isFollowHost && shouldApplyCustomPalette(st, baseMainTheme);
+    const mainTheme = isFollowHost
+      ? ((_AGY.mod.hostBridge && typeof _AGY.mod.hostBridge.readHostTheme === 'function')
+        ? _AGY.mod.hostBridge.readHostTheme()
+        : baseMainTheme)
+      : (applyPal ? { ...baseMainTheme, ...st.customPalette } : baseMainTheme);
     const rawBubbleTheme = THEMES[st.bubbleName] || baseMainTheme;
     const bubbleTheme = (applyPal && st.bubbleName === st.themeName)
       ? { ...rawBubbleTheme, ...st.customPalette }
       : rawBubbleTheme;
-    const wpUrl = st.customWp || resolveThemeAssetUrl(mainTheme.wallpaper) || '';
+    const wpUrl = isFollowHost ? '' : (st.customWp || resolveThemeAssetUrl(mainTheme.wallpaper) || '');
 
     const oldLegacy = document.getElementById('antigravity-ho-ly-chibi-theme');
     if (oldLegacy) oldLegacy.remove();
@@ -1163,7 +1193,7 @@
       }
     ` : '';
 
-    const useUnifiedGlass = Boolean(st.wpEnabled && wpUrl && mainTheme.unifiedGlass);
+    const useUnifiedGlass = Boolean(!isFollowHost && st.wpEnabled && wpUrl && mainTheme.unifiedGlass);
     if (useUnifiedGlass && typeof syncShellMetrics === 'function') {
       syncShellMetrics();
     }
@@ -1345,7 +1375,53 @@
       }
     ` : '';
 
-    styleEl.textContent = `
+    if (isFollowHost) {
+      const hasHostFxBackdrop = Boolean((st.wpEnabled && st.customVideo) || st.ambientFx === 'aurora');
+      const veilPct = Math.round(Math.min(92, Math.max(48, 52 + (st.dimming / 100) * 36)));
+      const hostFxVeilCss = hasHostFxBackdrop ? `
+        body:not([data-has-browser-hole="true"]) .agy-shell [data-main-content-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))),
+        body:not([data-has-browser-hole="true"]) .agy-shell [data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))) {
+          background: color-mix(in srgb, var(--background) ${veilPct}%, transparent) !important;
+          background-image: none !important;
+        }
+        body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-main-content-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))),
+        body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))) {
+          background: color-mix(in srgb, var(--background) ${veilPct}%, transparent) !important;
+          background-image: none !important;
+        }
+      ` : '';
+
+      styleEl.textContent = `
+        .agy-shell,
+        .agy-shell .overflow-y-auto,
+        .agy-shell [data-main-content-body],
+        .agy-shell [data-side-panel-body],
+        .surface-composer > .surface-composer-card {
+          backdrop-filter: none !important;
+        }
+        ${hostFxVeilCss}
+        ${avatarCss}
+        ${typographyCss}
+        ${composerAuraCss}
+        #agy-custom-theme-modal-dialog {
+          background: ${modalBg} !important;
+          border-color: ${mainTheme.borderColor} !important;
+          box-shadow: 0 24px 64px rgba(0, 0, 0, ${isLight ? '0.28' : '0.88'}), 0 0 32px ${mainTheme.glow} !important;
+        }
+        #agy-custom-theme-modal-header {
+          background: ${mainTheme.modalHeaderBg || (isLight ? 'rgba(241, 245, 249, 0.94)' : 'rgba(22, 16, 14, 0.88)')} !important;
+        }
+        #agy-custom-theme-badge {
+          color: ${mainTheme.primary} !important;
+          border-color: ${mainTheme.borderColor} !important;
+          background: ${mainTheme.glow} !important;
+        }
+        #agy-custom-theme-sidebar-btn svg {
+          color: ${mainTheme.primary} !important;
+        }
+      `.replace(/\s*\n\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    } else {
+      styleEl.textContent = `
       ${wpCss}
       ${sidebarOuterCss}
       .agy-shell .bg-sidebar:not(.surface-opaque) .bg-sidebar:not(.surface-opaque),
@@ -1524,6 +1600,7 @@
         color: ${mainTheme.primary} !important;
       }
     `.replace(/\s*\n\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    }
 
     const shell = document.querySelector('.agy-shell');
     if (_AGY.mod.fx && typeof _AGY.mod.fx.sync === 'function') {
@@ -1531,6 +1608,15 @@
     }
     if (_AGY.mod.companion && typeof _AGY.mod.companion.sync === 'function') {
       try { _AGY.mod.companion.sync(st, mainTheme); } catch (e) {}
+    }
+    if (_AGY.mod.hostBridge && typeof _AGY.mod.hostBridge.sync === 'function') {
+      try {
+        _AGY.mod.hostBridge.sync(st, mainTheme, () => {
+          if (getState().colorMode === 'follow_host') {
+            applyTheme({}, { persist: false });
+          }
+        });
+      } catch (e) {}
     }
     syncTriggerButtonLabels();
     if (_AGY.mod.studio && typeof _AGY.mod.studio.sync === 'function') {
@@ -1560,6 +1646,7 @@
 
   function syncTitleBarOverlay(stOverride) {
     const st = stOverride || getState();
+    if (st.colorMode === 'follow_host' && !(st.wpEnabled && st.customVideo)) return;
     const activeTh = getEffectiveTheme(st);
     if (window.electronNative && typeof window.electronNative.setTitleBarOverlay === 'function') {
       try {
@@ -1627,6 +1714,9 @@
     if (window.__AGY_SCROLL_AC__) {
       try { window.__AGY_SCROLL_AC__.abort(); } catch (e) {}
       window.__AGY_SCROLL_AC__ = null;
+    }
+    if (_AGY.mod.hostBridge && typeof _AGY.mod.hostBridge.destroy === 'function') {
+      try { _AGY.mod.hostBridge.destroy(); } catch (e) {}
     }
     if (_AGY.mod.fx && typeof _AGY.mod.fx.destroy === 'function') {
       try { _AGY.mod.fx.destroy(); } catch (e) {}
@@ -2053,7 +2143,7 @@
 
   function applyAutoColorScheme(isLightSystem) {
     const st = getState();
-    if (!st.autoColorScheme) return;
+    if (!st.autoColorScheme || st.colorMode === 'follow_host') return;
     const target = isLightSystem ? st.dayTheme : st.nightTheme;
     if (target && THEMES[target] && st.themeName !== target) {
       applyTheme({ themeName: target, bubbleName: target });
@@ -2123,7 +2213,7 @@
         mql.addEventListener('change', (ev) => applyAutoColorScheme(Boolean(ev.matches)), { signal: sig });
       }
       const initSt = getState();
-      if (initSt.autoColorScheme) {
+      if (initSt.autoColorScheme && initSt.colorMode !== 'follow_host') {
         const target = mql.matches ? initSt.dayTheme : initSt.nightTheme;
         if (target && THEMES[target] && initSt.themeName !== target) {
           applyTheme({ themeName: target, bubbleName: target });

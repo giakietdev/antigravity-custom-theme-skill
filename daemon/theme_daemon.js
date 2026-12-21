@@ -43,6 +43,7 @@ const ALLOWED_CONFIG_KEYS = new Set([
     'typingSparks', 'companionEnabled', 'companionPreset', 'companionDock',
     'companionSize', 'companionQuips', 'companionCustom', 'companionChar', 'chatFont',
     'chatFontSize', 'bubbleRadius', 'autoColorScheme', 'dayTheme', 'nightTheme', 'language',
+    'colorMode', 'accentMode', 'horizonGlow',
 ]);
 
 const MEDIA_MIME_MAP = {

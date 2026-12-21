@@ -24,11 +24,42 @@
     if (typeof color === 'string') {
       const trimmed = color.trim();
       const hex = trimmed.replace(/^#/, '');
+      if (/^[0-9a-fA-F]{8}$/.test(hex)) {
+        return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
+      }
       if (/^[0-9a-fA-F]{6}$/.test(hex)) {
         return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
       }
+      if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+        return [parseInt(hex[0] + hex[0], 16), parseInt(hex[1] + hex[1], 16), parseInt(hex[2] + hex[2], 16)];
+      }
       if (/^[0-9a-fA-F]{3}$/.test(hex)) {
         return [parseInt(hex[0] + hex[0], 16), parseInt(hex[1] + hex[1], 16), parseInt(hex[2] + hex[2], 16)];
+      }
+      const srgbMatch = /^color\(\s*srgb\s+([^)]+)\s*\)$/i.exec(trimmed);
+      if (srgbMatch) {
+        const body = srgbMatch[1].split('/')[0].trim();
+        const parts = body.split(/\s+/).filter(Boolean);
+        if (parts.length >= 3) {
+          const parseUnit = (tok) => {
+            if (tok.endsWith('%')) {
+              const p = parseFloat(tok.slice(0, -1));
+              return Number.isFinite(p) ? (p / 100) * 255 : NaN;
+            }
+            const v = parseFloat(tok);
+            return Number.isFinite(v) ? v * 255 : NaN;
+          };
+          const r = parseUnit(parts[0]);
+          const g = parseUnit(parts[1]);
+          const b = parseUnit(parts[2]);
+          if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+            return [
+              clamp(Math.round(r), 0, 255),
+              clamp(Math.round(g), 0, 255),
+              clamp(Math.round(b), 0, 255)
+            ];
+          }
+        }
       }
       const rgbMatch = /^rgba?\(\s*([^)]+)\s*\)$/i.exec(trimmed);
       if (rgbMatch) {
@@ -347,5 +378,8 @@
     img.src = imageUrl;
   }
 
-  AGY.mod.palette = { toRgbTuple, contrastRatio, buildPaletteFromSamples, extractFromImage };
+  AGY.mod.palette = {
+    toRgbTuple, rgbToHex, rgbaStr, rgbStr, mixRgb, relLuminance,
+    contrastRatio, ensureContrast, buildPaletteFromSamples, extractFromImage
+  };
 })();
