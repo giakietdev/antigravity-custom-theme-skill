@@ -15,6 +15,7 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
+const { filterCandidateTargets, WORKBENCH_VERIFY_EXPR } = require('../scripts/cdp_targets');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PID_FILE = path.join(ROOT_DIR, 'daemon.pid');
@@ -23,13 +24,26 @@ const DIST_DIR = path.join(ROOT_DIR, 'dist');
 const PAYLOAD_PATH = path.join(DIST_DIR, 'theme_payload.js');
 const MEDIA_DIR = path.join(ROOT_DIR, 'user_media');
 const ASSETS_DIR = path.join(ROOT_DIR, 'assets');
+const THEME_ASSETS_DIR = path.join(ROOT_DIR, 'themes', 'assets');
 const LOG_FILE = path.join(ROOT_DIR, 'daemon.log');
 const DEFAULT_CONFIG = {};
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB hard cap
+const MAX_CONFIG_BYTES = 4 * 1024 * 1024; // 4 MB hard cap on agySaveThemeConfig payload
+const REJECTED_TARGET_TTL_MS = 30_000;
 const SAFE_FILENAME_RE = /^[a-zA-Z0-9._-]{1,120}$/;
 const SAFE_ASSET_SUBPATH_RE = /^companions\/[a-z0-9_-]{1,40}\/[a-z0-9_-]{1,40}\.(webp|png|gif)$/;
-const LOOPBACK_ORIGIN_RE = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i;
+const SAFE_THEME_ASSET_RE = /^[a-zA-Z0-9._-]{1,120}\.(webp|png|jpg|jpeg|gif|avif|svg)$/;
+const LOOPBACK_127_ORIGIN_RE = /^https?:\/\/(127\.0\.0\.1|\[::1\])(:\d+)?$/i;
+
+const ALLOWED_CONFIG_KEYS = new Set([
+    'themeName', 'bubbleName', 'inputStyle', 'dimming', 'wpEnabled', 'customWp',
+    'userAvatar', 'agentAvatar', 'glassBlur', 'avatarSize', 'avatarRadius',
+    'customPalette', 'customVideo', 'ambientFx', 'ambientDensity', 'composerAura',
+    'typingSparks', 'companionEnabled', 'companionPreset', 'companionDock',
+    'companionSize', 'companionQuips', 'companionCustom', 'companionChar', 'chatFont',
+    'chatFontSize', 'bubbleRadius', 'autoColorScheme', 'dayTheme', 'nightTheme', 'language',
+]);
 
 const MEDIA_MIME_MAP = {
     '.mp4': 'video/mp4',
@@ -40,6 +54,82 @@ const MEDIA_MIME_MAP = {
     '.jpg': 'image/jpeg',
     '.jpeg': 'image/jpeg',
 };
+
+const THEME_ASSET_MIME_MAP = {
+    ...MEDIA_MIME_MAP,
+    '.avif': 'image/avif',
+    '.svg': 'image/svg+xml',
+};
+
+function normalizePathForCompare(p) {
+    return process.platform === 'win32' ? String(p).toLowerCase() : String(p);
+}
+
+function verifyRealPathWithinRoot(filePath, rootDir, cb) {
+    fs.realpath(rootDir, (rootErr, realRoot) => {
+        if (rootErr) {
+            cb(rootErr, null, false);
+            return;
+        }
+        fs.realpath(filePath, (fileErr, realFile) => {
+            if (fileErr) {
+                cb(fileErr, null, false);
+                return;
+            }
+            const normRoot = normalizePathForCompare(realRoot);
+            const normRootWithSep = normRoot.endsWith(path.sep) ? normRoot : normRoot + path.sep;
+            const normFile = normalizePathForCompare(realFile);
+            if (normFile === normRoot || !normFile.startsWith(normRootWithSep)) {
+                cb(null, null, true);
+                return;
+            }
+            cb(null, realFile, false);
+        });
+    });
+}
+
+function resolveOriginChecker(allowedOrigins) {
+    if (typeof allowedOrigins === 'function') return allowedOrigins;
+    if (allowedOrigins instanceof Set) return (origin) => allowedOrigins.has(origin);
+    if (Array.isArray(allowedOrigins)) {
+        const set = new Set(allowedOrigins);
+        return (origin) => set.has(origin);
+    }
+    return (origin) => LOOPBACK_127_ORIGIN_RE.test(origin);
+}
+
+function sanitizeConfigPatch(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    for (const key of Object.keys(raw)) {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+        if (!ALLOWED_CONFIG_KEYS.has(key)) continue;
+        if (Object.prototype.hasOwnProperty.call(raw, key)) {
+            out[key] = raw[key];
+        }
+    }
+    return out;
+}
+
+function sortJsonValue(value) {
+    if (Array.isArray(value)) {
+        return value.map(sortJsonValue);
+    }
+    if (value && typeof value === 'object') {
+        const sorted = {};
+        for (const key of Object.keys(value).sort()) {
+            if (value[key] !== undefined) {
+                sorted[key] = sortJsonValue(value[key]);
+            }
+        }
+        return sorted;
+    }
+    return value;
+}
+
+function canonicalJson(value) {
+    return JSON.stringify(sortJsonValue(value));
+}
 
 function isValidMediaFilename(name) {
     if (typeof name !== 'string' || !name) return false;
@@ -64,12 +154,16 @@ function tokenMatches(provided, expected) {
     return crypto.timingSafeEqual(a, b);
 }
 
-function applyCorsHeaders(req, res) {
+function applyCorsHeaders(req, res, isOriginAllowed) {
+    // Always vary on Origin even when no Origin header is sent, preventing no-CORS cache poisoning
+    res.setHeader('Vary', 'Origin');
     const origin = req.headers.origin;
     if (!origin) return true;
-    if (LOOPBACK_ORIGIN_RE.test(origin)) {
+    const checker = typeof isOriginAllowed === 'function'
+        ? isOriginAllowed
+        : (o) => LOOPBACK_127_ORIGIN_RE.test(o);
+    if (checker(origin)) {
         res.setHeader('Access-Control-Allow-Origin', origin);
-        res.setHeader('Vary', 'Origin');
         res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, DELETE, OPTIONS');
         res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Agy-Token');
         res.setHeader('Access-Control-Max-Age', '600');
@@ -145,16 +239,18 @@ function parseByteRange(rangeHeader, totalSize) {
 function createMediaServer(mediaDir = MEDIA_DIR, options = {}) {
     const resolvedMediaDir = path.resolve(mediaDir);
     const resolvedAssetsDir = path.resolve(options.assetsDir || ASSETS_DIR);
+    const resolvedThemeAssetsDir = path.resolve(options.themeAssetsDir || THEME_ASSETS_DIR);
     const token = options.token || crypto.randomBytes(24).toString('hex');
     const maxUploadBytes = Number.isFinite(options.maxUploadBytes) ? options.maxUploadBytes : MAX_UPLOAD_BYTES;
     const logger = typeof options.log === 'function' ? options.log : () => {};
+    const isOriginAllowed = resolveOriginChecker(options.allowedOrigins);
 
     const server = http.createServer((req, res) => {
         const rawUrl = String(req.url || '/');
         const qIdx = rawUrl.indexOf('?');
         const rawPath = qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx);
         const rawQuery = qIdx === -1 ? '' : rawUrl.slice(qIdx + 1);
-        const corsAllowed = applyCorsHeaders(req, res);
+        const corsAllowed = applyCorsHeaders(req, res, isOriginAllowed);
 
         if (req.method === 'OPTIONS') {
             res.writeHead(corsAllowed ? 204 : 403);
@@ -214,6 +310,21 @@ function createMediaServer(mediaDir = MEDIA_DIR, options = {}) {
                 logger(`Failed creating user_media directory: ${err.message}`);
                 sendJson(res, 500, { ok: false, error: 'Storage initialization failed' });
                 return;
+            }
+
+            try {
+                const existingStat = fs.lstatSync(targetPath);
+                if (existingStat.isSymbolicLink()) {
+                    sendJson(res, 403, { ok: false, error: 'Forbidden symlink target' });
+                    req.resume();
+                    return;
+                }
+            } catch (err) {
+                if (err && err.code !== 'ENOENT') {
+                    sendJson(res, 500, { ok: false, error: 'Failed to inspect target path' });
+                    req.resume();
+                    return;
+                }
             }
 
             const tmpPath = path.join(
@@ -285,6 +396,16 @@ function createMediaServer(mediaDir = MEDIA_DIR, options = {}) {
                     return;
                 }
                 try {
+                    try {
+                        const preRenameStat = fs.lstatSync(targetPath);
+                        if (preRenameStat.isSymbolicLink()) {
+                            cleanupTmp();
+                            sendJson(res, 403, { ok: false, error: 'Forbidden symlink target' });
+                            return;
+                        }
+                    } catch (statErr) {
+                        if (statErr && statErr.code !== 'ENOENT') throw statErr;
+                    }
                     fs.renameSync(tmpPath, targetPath);
                     sendJson(res, 200, {
                         ok: true,
@@ -331,87 +452,111 @@ function createMediaServer(mediaDir = MEDIA_DIR, options = {}) {
             }
 
             if (req.method === 'DELETE') {
-                fs.unlink(filePath, (err) => {
-                    if (err) {
-                        if (err.code === 'ENOENT') {
+                fs.lstat(filePath, (statErr, lstat) => {
+                    if (statErr) {
+                        if (statErr.code === 'ENOENT') {
                             sendJson(res, 404, { ok: false, error: 'Media not found' });
                         } else {
-                            sendJson(res, 500, { ok: false, error: 'Failed to delete media' });
+                            sendJson(res, 500, { ok: false, error: 'Failed to inspect media' });
                         }
                         return;
                     }
-                    sendJson(res, 200, { ok: true, deleted: filename });
+                    if (lstat.isSymbolicLink()) {
+                        sendJson(res, 403, { ok: false, error: 'Forbidden symlink target' });
+                        return;
+                    }
+                    fs.unlink(filePath, (err) => {
+                        if (err) {
+                            if (err.code === 'ENOENT') {
+                                sendJson(res, 404, { ok: false, error: 'Media not found' });
+                            } else {
+                                sendJson(res, 500, { ok: false, error: 'Failed to delete media' });
+                            }
+                            return;
+                        }
+                        sendJson(res, 200, { ok: true, deleted: filename });
+                    });
                 });
                 return;
             }
 
             if (req.method === 'GET' || req.method === 'HEAD') {
-                fs.stat(filePath, (err, stat) => {
-                    if (err || !stat.isFile()) {
+                verifyRealPathWithinRoot(filePath, resolvedMediaDir, (realErr, realFile, forbidden) => {
+                    if (forbidden) {
+                        sendJson(res, 403, { ok: false, error: 'Forbidden path' });
+                        return;
+                    }
+                    if (realErr || !realFile) {
                         sendJson(res, 404, { ok: false, error: 'Media not found' });
                         return;
                     }
-
-                    const ext = path.extname(filename).toLowerCase();
-                    const contentType = MEDIA_MIME_MAP[ext] || 'application/octet-stream';
-                    const totalSize = stat.size;
-                    const rangeHeader = req.headers.range;
-
-                    if (rangeHeader) {
-                        const range = parseByteRange(rangeHeader, totalSize);
-                        if (range && range.invalid) {
-                            res.writeHead(416, {
-                                'Content-Range': `bytes */${totalSize}`,
-                                'Accept-Ranges': 'bytes',
-                                'X-Content-Type-Options': 'nosniff',
-                            });
-                            res.end();
+                    fs.stat(realFile, (err, stat) => {
+                        if (err || !stat.isFile()) {
+                            sendJson(res, 404, { ok: false, error: 'Media not found' });
                             return;
                         }
-                        if (range) {
-                            const chunkSize = range.end - range.start + 1;
-                            res.writeHead(206, {
-                                'Content-Type': contentType,
-                                'Content-Length': chunkSize,
-                                'Content-Range': `bytes ${range.start}-${range.end}/${totalSize}`,
-                                'Accept-Ranges': 'bytes',
-                                'Cache-Control': 'private, max-age=3600',
-                                'X-Content-Type-Options': 'nosniff',
-                            });
-                            if (req.method === 'HEAD') {
+
+                        const ext = path.extname(filename).toLowerCase();
+                        const contentType = MEDIA_MIME_MAP[ext] || 'application/octet-stream';
+                        const totalSize = stat.size;
+                        const rangeHeader = req.headers.range;
+
+                        if (rangeHeader) {
+                            const range = parseByteRange(rangeHeader, totalSize);
+                            if (range && range.invalid) {
+                                res.writeHead(416, {
+                                    'Content-Range': `bytes */${totalSize}`,
+                                    'Accept-Ranges': 'bytes',
+                                    'X-Content-Type-Options': 'nosniff',
+                                });
                                 res.end();
                                 return;
                             }
-                            const stream = fs.createReadStream(filePath, {
-                                start: range.start,
-                                end: range.end,
-                            });
-                            stream.on('error', () => {
-                                if (!res.headersSent) res.writeHead(500);
-                                res.end();
-                            });
-                            stream.pipe(res);
+                            if (range) {
+                                const chunkSize = range.end - range.start + 1;
+                                res.writeHead(206, {
+                                    'Content-Type': contentType,
+                                    'Content-Length': chunkSize,
+                                    'Content-Range': `bytes ${range.start}-${range.end}/${totalSize}`,
+                                    'Accept-Ranges': 'bytes',
+                                    'Cache-Control': 'private, max-age=3600',
+                                    'X-Content-Type-Options': 'nosniff',
+                                });
+                                if (req.method === 'HEAD') {
+                                    res.end();
+                                    return;
+                                }
+                                const stream = fs.createReadStream(realFile, {
+                                    start: range.start,
+                                    end: range.end,
+                                });
+                                stream.on('error', () => {
+                                    if (!res.headersSent) res.writeHead(500);
+                                    res.end();
+                                });
+                                stream.pipe(res);
+                                return;
+                            }
+                        }
+
+                        res.writeHead(200, {
+                            'Content-Type': contentType,
+                            'Content-Length': totalSize,
+                            'Accept-Ranges': 'bytes',
+                            'Cache-Control': 'private, max-age=3600',
+                            'X-Content-Type-Options': 'nosniff',
+                        });
+                        if (req.method === 'HEAD') {
+                            res.end();
                             return;
                         }
-                    }
-
-                    res.writeHead(200, {
-                        'Content-Type': contentType,
-                        'Content-Length': totalSize,
-                        'Accept-Ranges': 'bytes',
-                        'Cache-Control': 'private, max-age=3600',
-                        'X-Content-Type-Options': 'nosniff',
+                        const stream = fs.createReadStream(realFile);
+                        stream.on('error', () => {
+                            if (!res.headersSent) res.writeHead(500);
+                            res.end();
+                        });
+                        stream.pipe(res);
                     });
-                    if (req.method === 'HEAD') {
-                        res.end();
-                        return;
-                    }
-                    const stream = fs.createReadStream(filePath);
-                    stream.on('error', () => {
-                        if (!res.headersSent) res.writeHead(500);
-                        res.end();
-                    });
-                    stream.pipe(res);
                 });
                 return;
             }
@@ -437,30 +582,117 @@ function createMediaServer(mediaDir = MEDIA_DIR, options = {}) {
                 return;
             }
 
-            fs.stat(filePath, (err, stat) => {
-                if (err || !stat.isFile()) {
+            verifyRealPathWithinRoot(filePath, resolvedAssetsDir, (realErr, realFile, forbidden) => {
+                if (forbidden) {
+                    sendJson(res, 403, { ok: false, error: 'Forbidden path' });
+                    return;
+                }
+                if (realErr || !realFile) {
                     sendJson(res, 404, { ok: false, error: 'Asset not found' });
                     return;
                 }
+                fs.stat(realFile, (err, stat) => {
+                    if (err || !stat.isFile()) {
+                        sendJson(res, 404, { ok: false, error: 'Asset not found' });
+                        return;
+                    }
 
-                const ext = path.extname(subpath).toLowerCase();
-                const contentType = MEDIA_MIME_MAP[ext] || 'application/octet-stream';
-                res.writeHead(200, {
-                    'Content-Type': contentType,
-                    'Content-Length': stat.size,
-                    'Cache-Control': 'private, max-age=86400',
-                    'X-Content-Type-Options': 'nosniff',
+                    const ext = path.extname(subpath).toLowerCase();
+                    const contentType = MEDIA_MIME_MAP[ext] || 'application/octet-stream';
+                    res.writeHead(200, {
+                        'Content-Type': contentType,
+                        'Content-Length': stat.size,
+                        'Cache-Control': 'private, max-age=86400',
+                        'X-Content-Type-Options': 'nosniff',
+                    });
+                    if (req.method === 'HEAD') {
+                        res.end();
+                        return;
+                    }
+                    const stream = fs.createReadStream(realFile);
+                    stream.on('error', () => {
+                        if (!res.headersSent) res.writeHead(500);
+                        res.end();
+                    });
+                    stream.pipe(res);
                 });
-                if (req.method === 'HEAD') {
-                    res.end();
+            });
+            return;
+        }
+
+        // Read-only GET / HEAD /theme-assets/<filename> (built-in preset wallpapers & ornaments)
+        if (rawPath.startsWith('/theme-assets/')) {
+            if (req.method !== 'GET' && req.method !== 'HEAD') {
+                res.setHeader('Allow', 'GET, HEAD');
+                sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+                return;
+            }
+
+            const rawSegment = rawPath.slice('/theme-assets/'.length);
+            if (!rawSegment || rawSegment.includes('/')) {
+                sendJson(res, 400, { ok: false, error: 'Invalid theme asset filename' });
+                return;
+            }
+            let filename;
+            try {
+                filename = decodeURIComponent(rawSegment);
+            } catch (_) {
+                sendJson(res, 400, { ok: false, error: 'Malformed theme asset filename' });
+                return;
+            }
+            if (
+                filename.startsWith('.') ||
+                filename.includes('..') ||
+                !SAFE_THEME_ASSET_RE.test(filename)
+            ) {
+                sendJson(res, 400, { ok: false, error: 'Invalid theme asset filename' });
+                return;
+            }
+
+            const filePath = path.resolve(resolvedThemeAssetsDir, filename);
+            if (!filePath.startsWith(resolvedThemeAssetsDir + path.sep)) {
+                sendJson(res, 403, { ok: false, error: 'Forbidden path' });
+                return;
+            }
+
+            verifyRealPathWithinRoot(filePath, resolvedThemeAssetsDir, (realErr, realFile, forbidden) => {
+                if (forbidden) {
+                    sendJson(res, 403, { ok: false, error: 'Forbidden path' });
                     return;
                 }
-                const stream = fs.createReadStream(filePath);
-                stream.on('error', () => {
-                    if (!res.headersSent) res.writeHead(500);
-                    res.end();
+                if (realErr || !realFile) {
+                    sendJson(res, 404, { ok: false, error: 'Theme asset not found' });
+                    return;
+                }
+                fs.stat(realFile, (err, stat) => {
+                    if (err || !stat.isFile()) {
+                        sendJson(res, 404, { ok: false, error: 'Theme asset not found' });
+                        return;
+                    }
+
+                    const ext = path.extname(filename).toLowerCase();
+                    const contentType = THEME_ASSET_MIME_MAP[ext] || 'application/octet-stream';
+                    const headers = {
+                        'Content-Type': contentType,
+                        'Content-Length': stat.size,
+                        'Cache-Control': 'private, max-age=86400',
+                        'X-Content-Type-Options': 'nosniff',
+                    };
+                    if (ext === '.svg') {
+                        headers['Content-Security-Policy'] = 'sandbox';
+                    }
+                    res.writeHead(200, headers);
+                    if (req.method === 'HEAD') {
+                        res.end();
+                        return;
+                    }
+                    const stream = fs.createReadStream(realFile);
+                    stream.on('error', () => {
+                        if (!res.headersSent) res.writeHead(500);
+                        res.end();
+                    });
+                    stream.pipe(res);
                 });
-                stream.pipe(res);
             });
             return;
         }
@@ -468,19 +700,39 @@ function createMediaServer(mediaDir = MEDIA_DIR, options = {}) {
         sendJson(res, 404, { ok: false, error: 'Not found' });
     });
 
-    return { server, token, mediaDir: resolvedMediaDir, assetsDir: resolvedAssetsDir };
+    return {
+        server,
+        token,
+        mediaDir: resolvedMediaDir,
+        assetsDir: resolvedAssetsDir,
+        themeAssetsDir: resolvedThemeAssetsDir,
+    };
 }
 
 function startMediaServer(mediaDir = MEDIA_DIR, options = {}) {
     return new Promise((resolve, reject) => {
-        const { server, token, mediaDir: resolvedDir, assetsDir: resolvedAssetsDir } = createMediaServer(mediaDir, options);
+        const {
+            server,
+            token,
+            mediaDir: resolvedDir,
+            assetsDir: resolvedAssetsDir,
+            themeAssetsDir: resolvedThemeAssetsDir,
+        } = createMediaServer(mediaDir, options);
         server.once('error', reject);
         server.listen(0, '127.0.0.1', () => {
             server.removeListener('error', reject);
             const addr = server.address();
             const port = addr && typeof addr === 'object' ? addr.port : 0;
             const baseUrl = `http://127.0.0.1:${port}`;
-            resolve({ server, port, baseUrl, token, mediaDir: resolvedDir, assetsDir: resolvedAssetsDir });
+            resolve({
+                server,
+                port,
+                baseUrl,
+                token,
+                mediaDir: resolvedDir,
+                assetsDir: resolvedAssetsDir,
+                themeAssetsDir: resolvedThemeAssetsDir,
+            });
         });
     });
 }
@@ -559,11 +811,11 @@ function removePidLock() {
     } catch (_) {}
 }
 
-function readConfig() {
+function readConfig(configPath = CONFIG_FILE) {
     try {
-        if (fs.existsSync(CONFIG_FILE)) {
-            const parsed = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
-            if (parsed && typeof parsed === 'object') {
+        if (fs.existsSync(configPath)) {
+            const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
                 return { ...DEFAULT_CONFIG, ...parsed };
             }
         }
@@ -573,12 +825,19 @@ function readConfig() {
     return { ...DEFAULT_CONFIG };
 }
 
-function saveConfig(next) {
+function saveConfig(next, configPath = CONFIG_FILE) {
+    const sanitized = sanitizeConfigPatch(next);
+    const merged = { ...readConfig(configPath), ...sanitized };
+    const tmpPath = `${configPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     try {
-        const merged = { ...readConfig(), ...next };
-        fs.writeFileSync(CONFIG_FILE, JSON.stringify(merged, null, 2), 'utf8');
+        fs.mkdirSync(path.dirname(configPath), { recursive: true });
+        fs.writeFileSync(tmpPath, JSON.stringify(merged, null, 2), 'utf8');
+        fs.renameSync(tmpPath, configPath);
         return merged;
     } catch (err) {
+        try {
+            if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        } catch (_) {}
         log(`Failed saving theme_config.json: ${err.message}`);
         return null;
     }
@@ -641,14 +900,29 @@ function fetchJson(url) {
 }
 
 const sessions = new Map();
+const verifiedWorkbenchOrigins = new Set();
+const rejectedTargets = new Map();
 let lastPort = null;
 let reloadTimer = null;
+
+function recomputeVerifiedOrigins() {
+    verifiedWorkbenchOrigins.clear();
+    for (const s of sessions.values()) {
+        if (s.verified && s.origin) {
+            verifiedWorkbenchOrigins.add(s.origin);
+        }
+    }
+}
+
+function makeRejectKey(target) {
+    return `${target.id}|${target.url || ''}`;
+}
 
 function createSession(target) {
     const ws = new globalThis.WebSocket(target.webSocketDebuggerUrl);
     let nextId = 1;
     const pending = new Map();
-    const session = { id: target.id, ws, target };
+    const session = { id: target.id, ws, target, verified: false, origin: '', preloadScriptId: null };
     sessions.set(target.id, session);
 
     function send(method, params = {}) {
@@ -663,7 +937,18 @@ function createSession(target) {
         });
     }
 
-    session.preloadScriptId = null;
+    async function verifyWorkbench() {
+        try {
+            const res = await send('Runtime.evaluate', {
+                expression: WORKBENCH_VERIFY_EXPR,
+                returnByValue: true,
+                awaitPromise: false,
+            });
+            return res && res.result ? res.result.value : { ok: false, reason: 'empty_result' };
+        } catch (err) {
+            return { ok: false, reason: err.message || 'eval_failed' };
+        }
+    }
 
     async function syncPreloadScript(src) {
         try {
@@ -679,11 +964,24 @@ function createSession(target) {
     }
 
     session.reinject = async () => {
+        if (!session.verified) return;
         const src = buildInjectedSource();
         if (!src) return;
         await syncPreloadScript(src);
         try {
             await send('Runtime.evaluate', { expression: src, awaitPromise: false });
+        } catch (_) {}
+    };
+
+    session.syncConfig = async (merged) => {
+        if (!session.verified) return;
+        const src = buildInjectedSource();
+        if (src) {
+            syncPreloadScript(src).catch(() => {});
+        }
+        try {
+            const expr = `if (typeof window.__ANTIGRAVITY_APPLY_CUSTOM_THEME__ === 'function') { window.__ANTIGRAVITY_APPLY_CUSTOM_THEME__(${JSON.stringify(merged)}, { persist: false }); }`;
+            await send('Runtime.evaluate', { expression: expr, awaitPromise: false });
         } catch (_) {}
     };
 
@@ -704,12 +1002,25 @@ function createSession(target) {
         }
 
         if (msg.method === 'Runtime.bindingCalled' && msg.params && msg.params.name === 'agySaveThemeConfig') {
+            if (!session.verified) return;
             try {
-                const payload = JSON.parse(msg.params.payload || '{}');
-                saveConfig(payload);
+                const rawPayload = String(msg.params.payload || '');
+                if (Buffer.byteLength(rawPayload, 'utf8') > MAX_CONFIG_BYTES) {
+                    log(`Rejected oversized theme config payload from ${target.id}`);
+                    return;
+                }
+                const parsed = JSON.parse(rawPayload || '{}');
+                const sanitized = sanitizeConfigPatch(parsed);
+                const current = readConfig();
+                const merged = { ...current, ...sanitized };
+                if (fs.existsSync(CONFIG_FILE) && canonicalJson(current) === canonicalJson(merged)) {
+                    return;
+                }
+                const saved = saveConfig(merged);
+                if (!saved) return;
                 for (const other of sessions.values()) {
-                    if (other.id !== target.id) {
-                        other.reinject();
+                    if (other.id !== target.id && other.verified) {
+                        other.syncConfig(saved);
                     }
                 }
             } catch (err) {
@@ -719,6 +1030,25 @@ function createSession(target) {
         }
 
         if (msg.method === 'Page.frameNavigated' && msg.params && msg.params.frame && !msg.params.frame.parentId) {
+            const check = await verifyWorkbench();
+            if (!check || !check.ok) {
+                session.verified = false;
+                session.origin = '';
+                recomputeVerifiedOrigins();
+                if (session.preloadScriptId) {
+                    await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: session.preloadScriptId }).catch(() => {});
+                    session.preloadScriptId = null;
+                }
+                try {
+                    ws.close();
+                } catch (_) {}
+                return;
+            }
+            session.verified = true;
+            if (typeof check.origin === 'string' && check.origin) {
+                session.origin = check.origin;
+            }
+            recomputeVerifiedOrigins();
             await session.reinject();
         }
     });
@@ -727,6 +1057,20 @@ function createSession(target) {
         try {
             await send('Page.enable');
             await send('Runtime.enable');
+            const check = await verifyWorkbench();
+            if (!check || !check.ok) {
+                rejectedTargets.set(makeRejectKey(target), Date.now());
+                log(`Rejected non-workbench target ${target.id} (${target.url}): ${(check && check.reason) || 'not_workbench'}`);
+                try {
+                    ws.close();
+                } catch (_) {}
+                return;
+            }
+
+            session.verified = true;
+            session.origin = typeof check.origin === 'string' ? check.origin : '';
+            recomputeVerifiedOrigins();
+
             try {
                 await send('Runtime.addBinding', { name: 'agySaveThemeConfig' });
             } catch (_) {}
@@ -736,7 +1080,7 @@ function createSession(target) {
                 await syncPreloadScript(src);
                 await send('Runtime.evaluate', { expression: src, awaitPromise: false });
             }
-            log(`Attached target ${target.id} (${target.url})`);
+            log(`Attached verified workbench target ${target.id} (${target.url})`);
         } catch (err) {
             log(`Attach error for ${target.id}: ${err.message}`);
         }
@@ -748,6 +1092,7 @@ function createSession(target) {
         }
         pending.clear();
         sessions.delete(target.id);
+        recomputeVerifiedOrigins();
     };
     ws.addEventListener('close', cleanup);
     ws.addEventListener('error', cleanup);
@@ -790,11 +1135,15 @@ async function scanPages() {
         }
         if (!Array.isArray(targets)) return;
 
-        const pages = targets.filter((t) => {
-            if (!t || t.type !== 'page' || !t.webSocketDebuggerUrl) return false;
-            const url = String(t.url || '');
-            if (url.startsWith('devtools://') || url.startsWith('chrome-extension://')) return false;
-            return url.includes('127.0.0.1') || url.includes('workbench') || url.includes('launchpad');
+        const now = Date.now();
+        for (const [key, ts] of rejectedTargets.entries()) {
+            if (now - ts >= REJECTED_TARGET_TTL_MS) {
+                rejectedTargets.delete(key);
+            }
+        }
+
+        const pages = filterCandidateTargets(targets, {
+            mediaServerPort: mediaApiInfo ? mediaApiInfo.port : undefined,
         });
 
         const liveIds = new Set(pages.map((p) => p.id));
@@ -806,9 +1155,10 @@ async function scanPages() {
                 sessions.delete(id);
             }
         }
+        recomputeVerifiedOrigins();
 
         for (const page of pages) {
-            if (!sessions.has(page.id)) {
+            if (!sessions.has(page.id) && !rejectedTargets.has(makeRejectKey(page))) {
                 createSession(page);
             }
         }
@@ -829,7 +1179,7 @@ function watchPayload() {
             reloadTimer = setTimeout(() => {
                 log('Detected dist/theme_payload.js update; hot-reloading attached pages.');
                 for (const s of sessions.values()) {
-                    s.reinject();
+                    if (s.verified) s.reinject();
                 }
             }, 250);
         });
@@ -870,9 +1220,17 @@ async function startDaemon() {
     process.on('exit', removePidLock);
 
     try {
-        const started = await startMediaServer(MEDIA_DIR, { log });
+        const started = await startMediaServer(MEDIA_DIR, {
+            log,
+            themeAssetsDir: THEME_ASSETS_DIR,
+            allowedOrigins: (origin) => (
+                verifiedWorkbenchOrigins.size > 0
+                    ? verifiedWorkbenchOrigins.has(origin)
+                    : LOOPBACK_127_ORIGIN_RE.test(origin)
+            ),
+        });
         mediaServer = started.server;
-        mediaApiInfo = { baseUrl: started.baseUrl, token: started.token };
+        mediaApiInfo = { baseUrl: started.baseUrl, token: started.token, port: started.port };
         log(`Loopback media server listening on ${started.baseUrl} (dir=${started.mediaDir}).`);
     } catch (err) {
         log(`Loopback media server failed to start (continuing without local video server): ${err.message}`);
@@ -888,10 +1246,19 @@ module.exports = {
     startMediaServer,
     isValidMediaFilename,
     isAllowedMediaExt,
+    readConfig,
+    saveConfig,
+    sanitizeConfigPatch,
+    canonicalJson,
     ASSETS_DIR,
+    THEME_ASSETS_DIR,
     SAFE_ASSET_SUBPATH_RE,
+    SAFE_THEME_ASSET_RE,
     MEDIA_MIME_MAP,
+    THEME_ASSET_MIME_MAP,
     MAX_UPLOAD_BYTES,
+    MAX_CONFIG_BYTES,
+    ALLOWED_CONFIG_KEYS,
 };
 
 if (require.main === module) {

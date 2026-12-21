@@ -12,6 +12,7 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
+const { filterCandidateTargets, WORKBENCH_VERIFY_EXPR } = require('./cdp_targets');
 
 if (typeof globalThis.WebSocket !== 'function') {
     console.error('[verify-cdp] Node.js >= 22 is required.');
@@ -110,6 +111,8 @@ const INSPECT_EXPR = `(() => {
     const shellEl = document.querySelector('.agy-shell');
     const projPill = document.querySelector('[data-testid="project-selector-trigger"]');
     const envPill = document.querySelector('[aria-label="Select Environment"]');
+    const footerPill = document.querySelector('.surface-composer .agy-composer-footer :is(button, [role="button"]):not([data-testid="input-send-button"]):not([data-testid="input-cancel-button"])');
+    const styleTagBytes = styleEl ? new TextEncoder().encode(styleEl.textContent || '').length : 0;
     const scrollers = Array.from(document.querySelectorAll('.overflow-y-auto, [data-main-content-body], [data-side-panel-body]'));
     const liveBlurScrollers = scrollers.filter((el) => /blur\\(/i.test(getComputedStyle(el).backdropFilter || ''));
     const shellBackdrop = shellEl ? (getComputedStyle(shellEl).backdropFilter || 'none') : 'none';
@@ -158,6 +161,8 @@ const INSPECT_EXPR = `(() => {
         shellHoleActive: shellEl ? shellEl.getAttribute('data-agy-hole-active') : null,
         projectPillBg: projPill ? getComputedStyle(projPill).backgroundColor : null,
         envPillBg: envPill ? getComputedStyle(envPill).backgroundColor : null,
+        composerFooterPillBg: footerPill ? getComputedStyle(footerPill).backgroundColor : null,
+        styleTagBytes,
         scrollerCount: scrollers.length,
         liveBlurScrollerCount: liveBlurScrollers.length,
         hasLiveBlurRule,
@@ -185,12 +190,7 @@ async function main() {
 
     const port = parseInt(fs.readFileSync(portFile, 'utf8').trim().split(/\r?\n/)[0], 10);
     const targets = await fetchJson(`http://127.0.0.1:${port}/json`);
-    const pages = (Array.isArray(targets) ? targets : []).filter((t) => {
-        if (!t || t.type !== 'page' || !t.webSocketDebuggerUrl) return false;
-        const url = String(t.url || '');
-        if (url.startsWith('devtools://') || url.startsWith('chrome-extension://')) return false;
-        return url.includes('127.0.0.1') || url.includes('workbench') || url.includes('launchpad');
-    });
+    const pages = filterCandidateTargets(targets);
 
     if (pages.length === 0) {
         console.error(`[verify-cdp] No Antigravity CDP page targets found on port ${port}.`);
@@ -199,8 +199,17 @@ async function main() {
 
     const results = [];
     for (const page of pages) {
-        const report = await evaluatePage(page.webSocketDebuggerUrl, INSPECT_EXPR);
-        results.push({ id: page.id, title: page.title, ...report });
+        try {
+            const check = await evaluatePage(page.webSocketDebuggerUrl, WORKBENCH_VERIFY_EXPR);
+            if (!check || !check.ok) continue;
+            const report = await evaluatePage(page.webSocketDebuggerUrl, INSPECT_EXPR);
+            results.push({ id: page.id, title: page.title, ...report });
+        } catch (_) {}
+    }
+
+    if (results.length === 0) {
+        console.error(`[verify-cdp] No verified Antigravity workbench targets found on port ${port}.`);
+        process.exit(1);
     }
 
     console.log(JSON.stringify(results, null, 2));

@@ -18,6 +18,7 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
+const { filterCandidateTargets, WORKBENCH_VERIFY_EXPR } = require('./cdp_targets');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PAYLOAD_PATH = path.join(ROOT_DIR, 'dist', 'theme_payload.js');
@@ -213,9 +214,12 @@ function checkLayer2ProcessAndFlags() {
                 "$ErrorActionPreference = 'SilentlyContinue'",
                 "$procs = @(Get-CimInstance Win32_Process -Filter \"Name='Antigravity.exe'\" | Select-Object ProcessId, CommandLine)",
                 "$wsh = New-Object -ComObject WScript.Shell",
-                "$dirs = @([Environment]::GetFolderPath('DesktopDirectory'), [Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('CommonPrograms'), (Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar')) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique",
-                "$totalLnk = 0; $patchedLnk = 0",
-                "foreach ($d in $dirs) { Get-ChildItem -Path $d -Recurse -Filter '*.lnk' | ForEach-Object { try { $sc = $wsh.CreateShortcut($_.FullName); if ($sc.TargetPath -imatch '\\\\Antigravity\\.exe$') { $totalLnk++; if ($sc.Arguments -match '--remote-debugging-port') { $patchedLnk++ } } } catch {} } }",
+                "$flatDirs = @([Environment]::GetFolderPath('DesktopDirectory'), [Environment]::GetFolderPath('CommonDesktopDirectory'), (Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar')) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique",
+                "$menuDirs = @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('CommonPrograms')) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique",
+                "$totalLnk = 0; $patchedLnk = 0; $lnks = @()",
+                "foreach ($d in $flatDirs) { $lnks += @(Get-ChildItem -Path $d -Filter '*.lnk') }",
+                "foreach ($d in $menuDirs) { $lnks += @(Get-ChildItem -Path $d -Recurse -Depth 2 -Filter '*.lnk') }",
+                "foreach ($f in $lnks) { try { $sc = $wsh.CreateShortcut($f.FullName); if ($sc.TargetPath -imatch '\\\\Antigravity\\.exe$') { $totalLnk++; if ($sc.Arguments -match '--remote-debugging-port') { $patchedLnk++ } } } catch {} }",
                 "$mainProcs = @($procs | Where-Object { $_.CommandLine -and $_.CommandLine -notmatch '--type=' })",
                 "$cdpRunning = @($procs | Where-Object { $_.CommandLine -match '--remote-debugging-port' }).Count",
                 "@{ procCount = $procs.Count; mainCount = $mainProcs.Count; cdpRunning = $cdpRunning; totalLnk = $totalLnk; patchedLnk = $patchedLnk } | ConvertTo-Json -Compress",
@@ -224,7 +228,7 @@ function checkLayer2ProcessAndFlags() {
             const raw = execFileSync(
                 'powershell.exe',
                 ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-                { encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] }
+                { encoding: 'utf8', timeout: 12000, stdio: ['ignore', 'pipe', 'ignore'] }
             ).trim();
             const info = raw ? JSON.parse(raw) : null;
 
@@ -419,12 +423,7 @@ async function checkLayer3CdpPort() {
 
     try {
         const targets = await fetchJson(`http://127.0.0.1:${port}/json`);
-        const pages = (Array.isArray(targets) ? targets : []).filter((t) => {
-            if (!t || t.type !== 'page' || !t.webSocketDebuggerUrl) return false;
-            const url = String(t.url || '');
-            if (url.startsWith('devtools://') || url.startsWith('chrome-extension://')) return false;
-            return url.includes('127.0.0.1') || url.includes('workbench') || url.includes('launchpad');
-        });
+        const pages = filterCandidateTargets(targets);
         if (pages.length === 0) {
             return {
                 result: {
@@ -606,6 +605,8 @@ async function checkLayer5DomHealth(pages) {
     const reports = [];
     for (const page of pages) {
         try {
+            const check = await evaluatePage(page.webSocketDebuggerUrl, WORKBENCH_VERIFY_EXPR);
+            if (!check || !check.ok) continue;
             const r = await evaluatePage(page.webSocketDebuggerUrl, DOM_HEALTH_EXPR);
             if (r) reports.push(r);
         } catch (_) {}

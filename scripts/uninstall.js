@@ -13,6 +13,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const { execSync } = require('child_process');
+const { filterCandidateTargets, WORKBENCH_VERIFY_EXPR } = require('./cdp_targets');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PID_FILE = path.join(ROOT_DIR, 'daemon.pid');
@@ -150,7 +151,8 @@ function cleanupPage(wsUrl) {
                     id: 1,
                     method: 'Runtime.evaluate',
                     params: {
-                        expression: 'window.__ANTIGRAVITY_REMOVE_CUSTOM_THEME__ && window.__ANTIGRAVITY_REMOVE_CUSTOM_THEME__();',
+                        expression: `(() => { const check = ${WORKBENCH_VERIFY_EXPR}; if (!check || !check.ok) return false; if (typeof window.__ANTIGRAVITY_REMOVE_CUSTOM_THEME__ === 'function') { window.__ANTIGRAVITY_REMOVE_CUSTOM_THEME__(); return true; } return false; })()`,
+                        returnByValue: true,
                     },
                 })
             );
@@ -183,12 +185,7 @@ async function clearOpenPages() {
 
     try {
         const targets = await fetchJson(`http://127.0.0.1:${port}/json`);
-        const pages = (Array.isArray(targets) ? targets : []).filter((t) => {
-            if (!t || t.type !== 'page' || !t.webSocketDebuggerUrl) return false;
-            const url = String(t.url || '');
-            if (url.startsWith('devtools://') || url.startsWith('chrome-extension://')) return false;
-            return url.includes('127.0.0.1') || url.includes('workbench') || url.includes('launchpad');
-        });
+        const pages = filterCandidateTargets(targets);
         for (const p of pages) {
             await cleanupPage(p.webSocketDebuggerUrl);
             console.log(`[uninstall] Cleared theme from page ${p.id}.`);
