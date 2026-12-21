@@ -2,11 +2,33 @@
   if (typeof AGY !== 'object' || !AGY.mod) return;
 
   const COLOR_RE = /^(#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|rgba?\([^)]+\)|color\(\s*srgb\s+[^)]+\))$/i;
+  const ACCENT_STYLE_ID = 'agy-accent-vars';
+  const MODEL_TRIGGER_SELECTOR = 'button[data-testid="model-selector-trigger"]';
+
+  const MODEL_FAMILIES = [
+    { family: 'claude', re: /\b(claude|opus|sonnet|haiku|anthropic)\b/i, primary: '#e07a5f', secondary: '#f59e0b' },
+    { family: 'carbon', re: /\bcarbon\b/i, primary: '#8b5cf6', secondary: '#c084fc' },
+    { family: 'neon', re: /\bneon\b/i, primary: '#38bdf8', secondary: '#22d3ee' },
+    { family: 'helium', re: /\bhelium\b/i, primary: '#34d399', secondary: '#10b981' },
+    { family: 'hydrogen', re: /\bhydrogen\b/i, primary: '#60a5fa', secondary: '#38bdf8' },
+    { family: 'orchestrator', re: /\borchestrator\b/i, primary: '#fbbf24', secondary: '#38bdf8' },
+    { family: 'gemini', re: /\bgemini\b/i, primary: '#4f8ef7', secondary: '#818cf8' },
+    { family: 'gpt', re: /\b(gpt|o1|o3|o4|openai)\b/i, primary: '#10b981', secondary: '#2dd4bf' }
+  ];
 
   let hostObserver = null;
   let hostTimer = 0;
   let lastHostFingerprint = '';
   let onHostChangeCb = null;
+
+  let modelObserver = null;
+  let modelTriggerEl = null;
+  let modelAc = null;
+  let currentAccentMode = 'theme';
+  let currentThemeRef = null;
+  let detectedModelLabel = '';
+  let activeAccentState = null;
+  let lastAccentCss = '';
 
   function pal() {
     return AGY.mod.palette || {};
@@ -249,21 +271,223 @@
     }
   }
 
+  function resolveModelAccent(label, surfaceRgb, isLight, fallbackAccent) {
+    const cleanLabel = String(label || '').trim();
+    const light = Boolean(isLight);
+    const bgSurface = Array.isArray(surfaceRgb) && surfaceRgb.length >= 3
+      ? surfaceRgb
+      : (light ? [248, 250, 252] : [15, 23, 42]);
+    const fb = fallbackAccent && typeof fallbackAccent === 'object' ? fallbackAccent : {};
+    const fbPrimary = fb.primary || (light ? '#2563eb' : '#38bdf8');
+    const fbSecondary = fb.secondary || (light ? '#4f46e5' : '#818cf8');
+
+    let matched = null;
+    for (let i = 0; i < MODEL_FAMILIES.length; i++) {
+      if (MODEL_FAMILIES[i].re.test(cleanLabel)) {
+        matched = MODEL_FAMILIES[i];
+        break;
+      }
+    }
+
+    const rawPri = toRgb(matched ? matched.primary : fbPrimary);
+    const rawSec = toRgb(matched ? matched.secondary : fbSecondary);
+    const priRgb = clampContrast(rawPri, [bgSurface], 4.5, light);
+    const secRgb = clampContrast(rawSec, [bgSurface], 4.5, light);
+
+    return {
+      family: matched ? matched.family : 'fallback',
+      label: cleanLabel,
+      matched: Boolean(matched),
+      primary: toHex(priRgb),
+      secondary: toHex(secRgb),
+      primaryRgb: toRgbStr(priRgb),
+      secondaryRgb: toRgbStr(secRgb),
+      glow: toRgba(priRgb, light ? 0.20 : 0.28),
+      secondaryGlow: toRgba(secRgb, light ? 0.16 : 0.22)
+    };
+  }
+
+  function readModelLabel() {
+    if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return '';
+    const btn = document.querySelector(MODEL_TRIGGER_SELECTOR);
+    if (!btn) return '';
+    const dataLabel = typeof btn.getAttribute === 'function' ? (btn.getAttribute('data-model-label') || '') : '';
+    const ariaLabel = typeof btn.getAttribute === 'function' ? (btn.getAttribute('aria-label') || '') : '';
+    const text = btn.textContent || '';
+    return String(dataLabel || ariaLabel || text || '').trim();
+  }
+
+  function getDetectedModel() {
+    return detectedModelLabel || readModelLabel();
+  }
+
+  function getActiveAccent() {
+    return activeAccentState ? { ...activeAccentState } : null;
+  }
+
+  function syncAccentVars(theme, accentOverride) {
+    const t = theme || currentThemeRef || {};
+    const light = Boolean(t.isLight);
+    const src = accentOverride && accentOverride.primary ? accentOverride : t;
+    const priRgb = toRgb(src.primary || (light ? '#2563eb' : '#fbbf24'));
+    const secRgb = toRgb(src.secondary || src.primary || (light ? '#4f46e5' : '#38bdf8'));
+    const primary = toHex(priRgb);
+    const secondary = toHex(secRgb);
+    const pRgbStr = toRgbStr(priRgb);
+    const sRgbStr = toRgbStr(secRgb);
+    const glow = (accentOverride && accentOverride.glow) || toRgba(priRgb, light ? 0.20 : 0.28);
+    const sGlow = (accentOverride && accentOverride.secondaryGlow) || toRgba(secRgb, light ? 0.16 : 0.22);
+
+    activeAccentState = {
+      family: (accentOverride && accentOverride.family) || 'theme',
+      label: (accentOverride && accentOverride.label) || detectedModelLabel || '',
+      matched: Boolean(accentOverride && accentOverride.matched),
+      primary,
+      secondary,
+      primaryRgb: pRgbStr,
+      secondaryRgb: sRgbStr,
+      glow,
+      secondaryGlow: sGlow
+    };
+
+    const css = `:root, .agy-shell { --agy-accent: ${primary}; --agy-accent-secondary: ${secondary}; --agy-accent-rgb: ${pRgbStr}; --agy-accent-secondary-rgb: ${sRgbStr}; --agy-accent-glow: ${glow}; --agy-accent-secondary-glow: ${sGlow}; }`;
+    if (css !== lastAccentCss) {
+      lastAccentCss = css;
+      const styleRoot = document.head || document.documentElement;
+      if (styleRoot) {
+        let el = document.getElementById(ACCENT_STYLE_ID);
+        if (!el) {
+          el = document.createElement('style');
+          el.id = ACCENT_STYLE_ID;
+          styleRoot.appendChild(el);
+        }
+        el.textContent = css;
+      }
+    }
+
+    if (AGY.mod.fx && typeof AGY.mod.fx.setAccent === 'function') {
+      try { AGY.mod.fx.setAccent({ primary, secondary }); } catch (e) {}
+    }
+    if (AGY.mod.companion && typeof AGY.mod.companion.setAccent === 'function') {
+      try { AGY.mod.companion.setAccent({ primary, secondary }); } catch (e) {}
+    }
+    return activeAccentState;
+  }
+
+  function applyLiveModelAccent() {
+    const label = readModelLabel();
+    detectedModelLabel = label;
+    const t = currentThemeRef || {};
+    const light = Boolean(t.isLight);
+    const surface = t.overlayRgb
+      ? toRgb(`rgb(${t.overlayRgb})`)
+      : (light ? [248, 250, 252] : [15, 23, 42]);
+    const resolved = resolveModelAccent(label, surface, light, {
+      primary: t.primary,
+      secondary: t.secondary
+    });
+    syncAccentVars(t, resolved);
+  }
+
+  function stopModelObserver() {
+    if (modelObserver) {
+      try { modelObserver.disconnect(); } catch (e) {}
+      modelObserver = null;
+    }
+    modelTriggerEl = null;
+    if (modelAc) {
+      try { modelAc.abort(); } catch (e) {}
+      modelAc = null;
+    }
+  }
+
+  function rebindModelTrigger() {
+    if (currentAccentMode !== 'follow_model') return;
+    if (!modelAc && typeof AbortController !== 'undefined' && document && typeof document.addEventListener === 'function') {
+      modelAc = new AbortController();
+      document.addEventListener('focusin', () => rebindModelTrigger(), { passive: true, signal: modelAc.signal });
+    }
+    const btn = typeof document.querySelector === 'function' ? document.querySelector(MODEL_TRIGGER_SELECTOR) : null;
+    if (!btn) {
+      if (modelTriggerEl && modelObserver) {
+        try { modelObserver.disconnect(); } catch (e) {}
+        modelObserver = null;
+        modelTriggerEl = null;
+      }
+      return;
+    }
+    if (btn !== modelTriggerEl) {
+      if (modelObserver) {
+        try { modelObserver.disconnect(); } catch (e) {}
+        modelObserver = null;
+      }
+      modelTriggerEl = btn;
+      if (typeof MutationObserver !== 'undefined') {
+        modelObserver = new MutationObserver(() => {
+          if (currentAccentMode === 'follow_model') {
+            applyLiveModelAccent();
+          }
+        });
+        modelObserver.observe(btn, {
+          attributes: true,
+          attributeFilter: ['data-model-label', 'aria-label'],
+          childList: true,
+          characterData: true,
+          subtree: true
+        });
+      }
+    }
+    const label = readModelLabel();
+    if (label !== detectedModelLabel || !activeAccentState) {
+      applyLiveModelAccent();
+    }
+  }
+
   function sync(st, theme, onHostChange) {
     const s = st || {};
+    currentThemeRef = theme || null;
+    currentAccentMode = s.accentMode === 'follow_model' ? 'follow_model' : 'theme';
     onHostChangeCb = typeof onHostChange === 'function' ? onHostChange : null;
+
     if (s.colorMode === 'follow_host') {
       startHostObserver();
     } else {
       stopHostObserver();
     }
+
+    if (currentAccentMode === 'follow_model') {
+      applyLiveModelAccent();
+      rebindModelTrigger();
+    } else {
+      stopModelObserver();
+      detectedModelLabel = readModelLabel();
+      syncAccentVars(currentThemeRef, null);
+    }
   }
 
   function destroy() {
     stopHostObserver();
+    stopModelObserver();
     lastHostFingerprint = '';
     onHostChangeCb = null;
+    currentAccentMode = 'theme';
+    currentThemeRef = null;
+    detectedModelLabel = '';
+    activeAccentState = null;
+    lastAccentCss = '';
+    const el = typeof document !== 'undefined' && document.getElementById ? document.getElementById(ACCENT_STYLE_ID) : null;
+    if (el) el.remove();
   }
 
-  AGY.mod.hostBridge = { readHostTheme, sync, destroy };
+  AGY.mod.hostBridge = {
+    readHostTheme,
+    resolveModelAccent,
+    readModelLabel,
+    getDetectedModel,
+    getActiveAccent,
+    syncAccentVars,
+    rebindModelTrigger,
+    sync,
+    destroy
+  };
 })();

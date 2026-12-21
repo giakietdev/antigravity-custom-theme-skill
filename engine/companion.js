@@ -39,6 +39,7 @@
   let ac = null, ro = null, observedComposer = null, observedShell = null;
   let sleepTimer = 0, doneTimer = 0, bubbleTimer = 0, previewTimer = 0, posRaf = 0;
   let lastPosKey = '', dragState = null, cornerPos = null, justDragged = false;
+  let accentOverride = null;
   const preloadedPacks = new Set();
 
   const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
@@ -349,8 +350,8 @@
     let el = document.getElementById(STYLE_ID);
     if (!el) { el = document.createElement('style'); el.id = STYLE_ID; root.appendChild(el); }
     const t = theme || {};
-    const primary = t.primary || '#fbbf24';
-    const secondary = t.secondary || '#38bdf8';
+    const primary = (accentOverride && accentOverride.primary) || t.primary || '#fbbf24';
+    const secondary = (accentOverride && accentOverride.secondary) || t.secondary || '#38bdf8';
     const modalBg = t.modalBg || 'rgba(11, 15, 25, 0.96)';
     const borderColor = t.borderColor || 'rgba(56, 189, 248, 0.36)';
     const textColor = t.uiTextColor || t.textColor || '#f1f5f9';
@@ -777,13 +778,27 @@
     notifyDomActivity();
   }
 
+  function setAccent(accent) {
+    if (!accent || typeof accent !== 'object') return;
+    if (!accent.primary && !accent.secondary) return;
+    accentOverride = {
+      primary: accent.primary || (accentOverride && accentOverride.primary) || '',
+      secondary: accent.secondary || (accentOverride && accentOverride.secondary) || ''
+    };
+    const root = document.getElementById(ROOT_ID);
+    if (root && root.style) {
+      if (accentOverride.primary) root.style.setProperty('--agy-pet-primary', accentOverride.primary);
+      if (accentOverride.secondary) root.style.setProperty('--agy-pet-secondary', accentOverride.secondary);
+    }
+  }
+
   function getState() {
     return { enabled, mode, preset, dock };
   }
 
   function destroy() {
     enabled = false; mode = 'idle'; previewLock = false; dragState = null; justDragged = false;
-    companionChar = null;
+    companionChar = null; accentOverride = null;
     observedComposer = null; observedShell = null; lastPosKey = '';
     if (sleepTimer) { clearTimeout(sleepTimer); sleepTimer = 0; }
     if (doneTimer) { clearTimeout(doneTimer); doneTimer = 0; }
@@ -796,5 +811,5 @@
     const style = document.getElementById(STYLE_ID); if (style) style.remove();
   }
 
-  AGY.mod.companion = { sync, notifyDomActivity, triggerPreview, getState, destroy };
+  AGY.mod.companion = { sync, notifyDomActivity, triggerPreview, setAccent, getState, destroy };
 })();

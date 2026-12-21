@@ -400,6 +400,16 @@
     syncPlaybackState();
   }
 
+  function setAccent(accent) {
+    if (!accent || typeof accent !== 'object') return;
+    if (!accent.primary && !accent.secondary) return;
+    if (accent.primary) themeColors.primary = accent.primary;
+    if (accent.secondary) themeColors.secondary = accent.secondary;
+    if (document.getElementById(STYLE_ID)) {
+      ensureStyle();
+    }
+  }
+
   function getStatus() {
     return {
       ambientFx: activeMode,
@@ -423,5 +433,5 @@
     }
   }
 
-  AGY.mod.fx = { sync, syncHole, setPaused, getStatus, destroy };
+  AGY.mod.fx = { sync, syncHole, setPaused, setAccent, getStatus, destroy };
 })();
