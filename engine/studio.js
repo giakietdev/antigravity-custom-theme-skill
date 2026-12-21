@@ -38,6 +38,10 @@
   let previewMode = 'idle';
   let lastRenderedLang = '';
 
+  function hasOwn(obj, k) {
+    return Boolean(obj && typeof k === 'string' && Object.prototype.hasOwnProperty.call(obj, k));
+  }
+
   function t(key, params) {
     if (typeof AGY.t === 'function') return AGY.t(key, params);
     return key;
@@ -395,6 +399,14 @@
   }
 
   function getPaletteColors(isLight, theme) {
+    const esc = typeof AGY.escapeHtml === 'function' ? AGY.escapeHtml : (s) => String(s ?? '');
+    const safeToken = (val, fallback) => {
+      const cleaned = (typeof AGY.safeCssToken === 'function' && typeof val === 'string') ? AGY.safeCssToken(val) : (typeof val === 'string' ? val : '');
+      return esc(cleaned || fallback);
+    };
+    const primary = safeToken(theme.primary, '#fbbf24');
+    const secondary = safeToken(theme.secondary || theme.primary, '#38bdf8');
+    const selBorderColor = safeToken(theme.primary, isLight ? '#2563eb' : '#f4f4f5');
     return {
       text: isLight ? '#0f172a' : '#f4f4f5',
       heading: isLight ? '#0f172a' : '#ffffff',
@@ -403,9 +415,9 @@
       divider: isLight ? 'rgba(15, 23, 42, 0.10)' : 'rgba(255, 255, 255, 0.08)',
       border: isLight ? 'rgba(15, 23, 42, 0.15)' : 'rgba(255, 255, 255, 0.12)',
       btnBg: isLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(255, 255, 255, 0.08)',
-      cardBg: theme.cardBg || (isLight ? 'rgba(255, 255, 255, 0.86)' : 'rgba(14, 12, 12, 0.78)'),
-      cardSelBg: theme.cardSelectedBg || (isLight ? 'rgba(226, 232, 240, 0.92)' : 'rgba(42, 34, 30, 0.68)'),
-      cardSelBorder: isLight ? `1.5px solid ${theme.primary || '#2563eb'}` : `1.5px solid ${theme.primary || '#f4f4f5'}`,
+      cardBg: safeToken(theme.cardBg, isLight ? 'rgba(255, 255, 255, 0.86)' : 'rgba(14, 12, 12, 0.78)'),
+      cardSelBg: safeToken(theme.cardSelectedBg, isLight ? 'rgba(226, 232, 240, 0.92)' : 'rgba(42, 34, 30, 0.68)'),
+      cardSelBorder: `1.5px solid ${selBorderColor}`,
       inputBg: isLight ? 'rgba(15, 23, 42, 0.05)' : 'rgba(0, 0, 0, 0.35)',
       tabTrack: isLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(255, 255, 255, 0.06)',
       tabActiveBg: isLight ? '#ffffff' : 'rgba(255, 255, 255, 0.14)',
@@ -413,9 +425,9 @@
       dangerBorder: 'rgba(239, 68, 68, 0.35)',
       dangerText: isLight ? '#b91c1c' : '#fca5a5',
       okText: isLight ? '#15803d' : '#86efac',
-      primary: theme.primary || '#fbbf24',
-      secondary: theme.secondary || theme.primary || '#38bdf8',
-      accentBorder: theme.borderColor || (isLight ? 'rgba(37, 99, 235, 0.28)' : 'rgba(255, 255, 255, 0.18)')
+      primary,
+      secondary,
+      accentBorder: safeToken(theme.borderColor, isLight ? 'rgba(37, 99, 235, 0.28)' : 'rgba(255, 255, 255, 0.18)')
     };
   }
 
@@ -638,7 +650,7 @@
       btn.addEventListener('click', () => {
         const sid = btn.dataset.scene;
         const keyMap = { full_visuals: 'full', deep_focus: 'focus', silent_eco: 'eco' };
-        if (sid && keyMap[sid]) {
+        if (hasOwn(keyMap, sid)) {
           applyScenePreset(sid);
           setStatus(t('status.sceneApplied', { name: t(`scene.${keyMap[sid]}.label`) }), false);
         }
@@ -773,14 +785,14 @@
         <div style="font-size:12px;color:${c.muted};margin-bottom:10px;">${esc(t('app.presetsDesc'))}</div>
         <div class="agy-grid-2">
           ${keys.map((name) => {
-            const th = THEMES[name] || {};
+            const th = hasOwn(THEMES, name) ? THEMES[name] : {};
             const safeName = esc(name);
             const isSel = name === st.themeName;
             const isThLight = Boolean(th.isLight);
             const resolvedThWp = resolveThemeWp(th.wallpaper);
             const thumbBg = resolvedThWp
-              ? `linear-gradient(180deg, rgba(0,0,0,0.12), rgba(14,12,12,0.82)), url('${safeUrl(resolvedThWp)}')`
-              : (th.pureBg || th.bg || '#111827');
+              ? `linear-gradient(180deg, rgba(0,0,0,0.12), rgba(14,12,12,0.82)), url('${esc(safeUrl(resolvedThWp))}')`
+              : esc(th.pureBg || th.bg || '#111827');
             const ornStyle = th.isOrnament
               ? 'right:10px;bottom:8px;width:72px;height:22px;background-position:center;'
               : 'right:12px;bottom:4px;width:40px;height:34px;background-position:bottom center;';
@@ -789,7 +801,7 @@
             return `
               <div class="agy-preset-card" data-name="${safeName}" style="border-radius:12px;border:${isSel ? c.cardSelBorder : '1px solid ' + c.border};background:${c.cardBg};overflow:hidden;cursor:pointer;display:flex;flex-direction:column;transition:border-color 0.15s ease;">
                 <div style="height:66px;width:100%;background-image:${thumbBg};background-size:cover;background-position:${esc(th.bgPosition || 'center')};position:relative;display:flex;align-items:flex-end;justify-content:space-between;padding:8px 12px;">
-                  ${th.sticker ? `<div style="position:absolute;${ornStyle}background-image:url('${safeUrl(th.sticker)}');background-size:contain;background-repeat:no-repeat;pointer-events:none;"></div>` : ''}
+                  ${th.sticker ? `<div style="position:absolute;${ornStyle}background-image:url('${esc(safeUrl(th.sticker))}');background-size:contain;background-repeat:no-repeat;pointer-events:none;"></div>` : ''}
                   <span style="font-size:13.5px;font-weight:600;color:${nameInk};text-shadow:${nameShadow};position:relative;z-index:1;">${safeName}</span>
                   <span style="font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:9999px;background:${isThLight ? 'rgba(255,255,255,0.88)' : 'rgba(10,14,26,0.78)'};color:${isThLight ? '#0f172a' : '#e2e8f0'};border:1px solid ${isThLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.18)'};position:relative;z-index:1;">${esc(isThLight ? t('app.light') : t('app.dark'))}</span>
                 </div>
@@ -808,7 +820,7 @@
         <div style="font-size:12px;color:${c.muted};margin-bottom:10px;">${esc(t('app.bubbleDesc'))}</div>
         <div class="agy-grid-2">
           ${keys.map((name) => {
-            const th = THEMES[name] || {};
+            const th = hasOwn(THEMES, name) ? THEMES[name] : {};
             const safeName = esc(name);
             const isSel = name === st.bubbleName;
             const sTop = th.isOrnament ? Math.round((th.stickerTop || 0) * 0.85) : Math.round((th.stickerTop || 0) * 0.74);
@@ -817,10 +829,10 @@
             return `
               <div class="agy-bubble-card" data-name="${safeName}" style="position:relative;border-radius:12px;border:${isSel ? c.cardSelBorder : '1px solid ' + c.border};background:${isSel ? c.cardSelBg : c.cardBg};padding:20px 16px 12px 16px;cursor:pointer;display:flex;flex-direction:column;justify-content:space-between;min-height:102px;">
                 <div style="display:flex;justify-content:center;align-items:center;width:100%;margin:4px 0 10px 0;">
-                  <div style="position:relative;width:186px;height:42px;padding:1.2px;border-radius:${th.isScroll ? '6px' : '12px'};background:${th.frameBg};box-shadow:0 4px 12px rgba(0,0,0,0.35),0 0 8px ${th.glow};">
-                    <div style="position:relative;width:100%;height:100%;background:${th.bg};border:${th.innerBorder || '1px solid ' + th.borderColor};border-radius:${th.isScroll ? '4px' : '11px'};display:flex;align-items:center;padding:0 14px;">
-                      ${th.sticker ? `<div style="position:absolute;top:${sTop}px;right:8px;width:${sW}px;height:${sH}px;background-image:url('${safeUrl(th.sticker)}');background-size:contain;background-position:${th.isOrnament ? 'center' : 'bottom center'};background-repeat:no-repeat;pointer-events:none;"></div>` : ''}
-                      <span style="font-size:13px;font-weight:500;color:${th.textColor};">${esc(t('app.bubblePreview'))}</span>
+                  <div style="position:relative;width:186px;height:42px;padding:1.2px;border-radius:${th.isScroll ? '6px' : '12px'};background:${esc(th.frameBg)};box-shadow:0 4px 12px rgba(0,0,0,0.35),0 0 8px ${esc(th.glow)};">
+                    <div style="position:relative;width:100%;height:100%;background:${esc(th.bg)};border:${esc(th.innerBorder || '1px solid ' + th.borderColor)};border-radius:${th.isScroll ? '4px' : '11px'};display:flex;align-items:center;padding:0 14px;">
+                      ${th.sticker ? `<div style="position:absolute;top:${sTop}px;right:8px;width:${sW}px;height:${sH}px;background-image:url('${esc(safeUrl(th.sticker))}');background-size:contain;background-position:${th.isOrnament ? 'center' : 'bottom center'};background-repeat:no-repeat;pointer-events:none;"></div>` : ''}
+                      <span style="font-size:13px;font-weight:500;color:${esc(th.textColor)};">${esc(t('app.bubblePreview'))}</span>
                     </div>
                   </div>
                 </div>
@@ -840,7 +852,7 @@
         <div class="agy-grid-2">
           ${Object.entries(inputStyles).map(([key, item]) => {
             const isSel = key === st.inputStyle;
-            const bTh = THEMES[st.bubbleName] || theme;
+            const bTh = hasOwn(THEMES, st.bubbleName) ? THEMES[st.bubbleName] : theme;
             const prevSticker = bTh.isOrnament
               ? 'top:-12px;right:10px;width:70px;height:20px;background-position:center;'
               : 'top:-20px;right:10px;width:30px;height:26px;background-position:bottom center;';
@@ -853,11 +865,11 @@
             const dscText = t(dscKey) !== dscKey ? t(dscKey) : item.desc;
             return `
               <div class="agy-input-card" data-style="${esc(key)}" style="border-radius:12px;border:${isSel ? c.cardSelBorder : '1px solid ' + c.border};background:${isSel ? c.cardSelBg : c.cardBg};padding:14px 16px;cursor:pointer;display:flex;flex-direction:column;gap:10px;">
-                <div class="agy-input-preview-outer" style="position:relative;margin-top:6px;padding:1.5px;border-radius:10px;background:${key === 'double_gold' ? 'linear-gradient(135deg,#f59e0b,#fbbf24)' : bTh.frameBg};">
-                  <div class="agy-input-preview-sticker" style="position:absolute;${prevSticker}background-image:url('${safeUrl(bTh.sticker || '')}');background-size:contain;background-repeat:no-repeat;display:${key !== 'minimal' && bTh.sticker ? 'block' : 'none'};pointer-events:none;"></div>
-                  <div class="agy-input-preview-inner" style="background:${prevInner};border-radius:9px;padding:7px 11px;font-size:11.5px;color:${bTh.isLight ? '#475569' : '#a1a1aa'};display:flex;justify-content:space-between;align-items:center;">
+                <div class="agy-input-preview-outer" style="position:relative;margin-top:6px;padding:1.5px;border-radius:10px;background:${key === 'double_gold' ? 'linear-gradient(135deg,#f59e0b,#fbbf24)' : esc(bTh.frameBg)};">
+                  <div class="agy-input-preview-sticker" style="position:absolute;${prevSticker}background-image:url('${esc(safeUrl(bTh.sticker || ''))}');background-size:contain;background-repeat:no-repeat;display:${key !== 'minimal' && bTh.sticker ? 'block' : 'none'};pointer-events:none;"></div>
+                  <div class="agy-input-preview-inner" style="background:${esc(prevInner)};border-radius:9px;padding:7px 11px;font-size:11.5px;color:${bTh.isLight ? '#475569' : '#a1a1aa'};display:flex;justify-content:space-between;align-items:center;">
                     <span>${esc(t('app.composerPreviewPlaceholder'))}</span>
-                    <span class="agy-input-preview-turbo" style="color:${bTh.primary};font-size:11px;">${esc(t('app.composerPreviewSend'))}</span>
+                    <span class="agy-input-preview-turbo" style="color:${esc(bTh.primary)};font-size:11px;">${esc(t('app.composerPreviewSend'))}</span>
                   </div>
                 </div>
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
@@ -881,7 +893,7 @@
           </div>
           <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
             <div style="display:flex;align-items:center;gap:8px;">
-              <div id="agy-user-av-preview" style="width:30px;height:30px;border-radius:${st.avatarRadius}%;border:1.5px solid ${c.primary};background:${c.btnBg} ${effUserAv ? `url('${safeUrl(effUserAv)}') center/cover no-repeat` : ''};display:flex;align-items:center;justify-content:center;font-size:11px;color:${c.muted};">${effUserAv ? '' : 'U'}</div>
+              <div id="agy-user-av-preview" style="width:30px;height:30px;border-radius:${st.avatarRadius}%;border:1.5px solid ${c.primary};background:${c.btnBg} ${effUserAv ? `url('${esc(safeUrl(effUserAv))}') center/cover no-repeat` : ''};display:flex;align-items:center;justify-content:center;font-size:11px;color:${c.muted};">${effUserAv ? '' : 'U'}</div>
               <label class="agy-btn" style="background:${c.btnBg};border:1px solid ${c.accentBorder};color:${c.text};">
                 ${esc(t('app.user'))}
                 <input id="agy-user-av-upload" type="file" accept="image/*" style="display:none;" />
@@ -889,7 +901,7 @@
               <button id="agy-user-av-clear" class="agy-btn" type="button" style="background:transparent;border:1px solid ${c.border};color:${c.muted};">${esc(t('app.off'))}</button>
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
-              <div id="agy-agent-av-preview" style="width:30px;height:30px;border-radius:${st.avatarRadius}%;border:1.5px solid ${c.secondary};background:${c.btnBg} ${effAgentAv ? `url('${safeUrl(effAgentAv)}') center/cover no-repeat` : ''};display:flex;align-items:center;justify-content:center;font-size:11px;color:${c.muted};">${effAgentAv ? '' : 'AI'}</div>
+              <div id="agy-agent-av-preview" style="width:30px;height:30px;border-radius:${st.avatarRadius}%;border:1.5px solid ${c.secondary};background:${c.btnBg} ${effAgentAv ? `url('${esc(safeUrl(effAgentAv))}') center/cover no-repeat` : ''};display:flex;align-items:center;justify-content:center;font-size:11px;color:${c.muted};">${effAgentAv ? '' : 'AI'}</div>
               <label class="agy-btn" style="background:${c.btnBg};border:1px solid ${c.accentBorder};color:${c.text};">
                 ${esc(t('app.agent'))}
                 <input id="agy-agent-av-upload" type="file" accept="image/*" style="display:none;" />
@@ -1340,7 +1352,7 @@
               return `
                 <div style="border:1px solid ${c.border};background:${c.inputBg};border-radius:10px;padding:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
                   <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-                    <div style="width:36px;height:36px;border-radius:8px;border:1px solid ${c.border};background:${c.btnBg} ${previewUrl ? `url('${safeUrl(previewUrl)}') center/contain no-repeat` : ''};display:flex;align-items:center;justify-content:center;font-size:10.5px;color:${c.muted};flex-shrink:0;">${previewUrl ? '' : esc(slotTitle)}</div>
+                    <div style="width:36px;height:36px;border-radius:8px;border:1px solid ${c.border};background:${c.btnBg} ${previewUrl ? `url('${esc(safeUrl(previewUrl))}') center/contain no-repeat` : ''};display:flex;align-items:center;justify-content:center;font-size:10.5px;color:${c.muted};flex-shrink:0;">${previewUrl ? '' : esc(slotTitle)}</div>
                     <div style="min-width:0;">
                       <div style="font-size:12px;font-weight:600;color:${c.text};">${esc(slotTitle)}</div>
                       <div style="font-size:10.5px;color:${c.muted};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(rawVal ? t('comp.uploaded') : t('comp.empty'))}</div>
@@ -1402,7 +1414,7 @@
     const allowed = {};
     const keys = AGY.CONFIG_KEYS || [];
     keys.forEach((k) => {
-      if (source[k] !== undefined) allowed[k] = source[k];
+      if (hasOwn(source, k) && source[k] !== undefined) allowed[k] = source[k];
     });
     if (Object.keys(allowed).length === 0) {
       throw new Error(t('status.noRecognizedFields'));
@@ -1525,7 +1537,7 @@
     if (autoMatchBtn) {
       autoMatchBtn.addEventListener('click', () => {
         const curSt = AGY.getState();
-        const baseTh = THEMES[curSt.themeName] || THEMES[DEFAULT_KEY] || {};
+        const baseTh = (hasOwn(THEMES, curSt.themeName) ? THEMES[curSt.themeName] : THEMES[DEFAULT_KEY]) || {};
         const resolvedBaseWp = baseTh.wallpaper && typeof AGY.resolveThemeAssetUrl === 'function'
           ? AGY.resolveThemeAssetUrl(baseTh.wallpaper)
           : (baseTh.wallpaper || '');
@@ -1567,7 +1579,7 @@
     });
 
     function updateInputPreviews(bName) {
-      const activeTh = THEMES[bName] || THEMES[DEFAULT_KEY] || {};
+      const activeTh = (hasOwn(THEMES, bName) ? THEMES[bName] : THEMES[DEFAULT_KEY]) || {};
       body.querySelectorAll('.agy-input-card').forEach((card) => {
         const key = card.dataset.style;
         const outer = card.querySelector('.agy-input-preview-outer');
@@ -1738,7 +1750,7 @@
         if (enabled && typeof window.matchMedia === 'function') {
           const isLightSys = window.matchMedia('(prefers-color-scheme: light)').matches;
           const target = isLightSys ? cur.dayTheme : cur.nightTheme;
-          if (target && THEMES[target]) {
+          if (hasOwn(THEMES, target)) {
             patch.themeName = target;
             patch.bubbleName = target;
           }
@@ -2217,7 +2229,7 @@
     const prevScroll = resetScroll ? 0 : body.scrollTop;
     const st = AGY.getState();
     lastRenderedLang = st.language === 'vi' ? 'vi' : 'en';
-    const theme = AGY.getEffectiveTheme ? AGY.getEffectiveTheme(st) : ((AGY.THEMES || {})[st.themeName] || {});
+    const theme = AGY.getEffectiveTheme ? AGY.getEffectiveTheme(st) : (hasOwn(AGY.THEMES, st.themeName) ? AGY.THEMES[st.themeName] : {});
     const isLight = Boolean(theme.isLight);
     const c = getPaletteColors(isLight, theme);
 

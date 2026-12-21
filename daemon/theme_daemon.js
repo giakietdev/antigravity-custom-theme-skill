@@ -117,7 +117,7 @@ function sortJsonValue(value) {
         return value.map(sortJsonValue);
     }
     if (value && typeof value === 'object') {
-        const sorted = {};
+        const sorted = Object.create(null);
         for (const key of Object.keys(value).sort()) {
             if (value[key] !== undefined) {
                 sorted[key] = sortJsonValue(value[key]);

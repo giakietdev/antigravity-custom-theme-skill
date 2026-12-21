@@ -15,14 +15,16 @@
     { id: 'custom', group: 'svg', kind: 'custom', pixelated: false, fallbackSvg: 'astro_cat' }
   ];
 
-  const PACK_BY_ID = {};
+  const hasOwn = (obj, k) => Boolean(obj && typeof k === 'string' && Object.prototype.hasOwnProperty.call(obj, k));
+
+  const PACK_BY_ID = Object.create(null);
   for (let i = 0; i < PACKS.length; i++) {
     PACK_BY_ID[PACKS[i].id] = PACKS[i];
   }
 
   AGY.COMPANION_PACKS = PACKS;
 
-  const PALETTE = {
+  const PALETTE = Object.assign(Object.create(null), {
     K: '#181825',
     W: '#fff8ef',
     C: '#e2e8f0',
@@ -37,7 +39,7 @@
     G: '#fbbf24',
     H: '#ffffff',
     T: '#7dd3fc'
-  };
+  });
 
   // Encode rows of 32-char palette tokens into horizontal run-length <rect> elements
   function rowsToRects(rows, yOffset) {
@@ -48,7 +50,7 @@
       let x = 0;
       while (x < line.length) {
         const ch = line[x];
-        if (ch === '.' || ch === ' ' || !PALETTE[ch]) {
+        if (ch === '.' || ch === ' ' || !hasOwn(PALETTE, ch)) {
           x++;
           continue;
         }
@@ -138,7 +140,7 @@
   }
 
   // 32x32 Pixel-Art sprites (rows start at y=3)
-  const SPRITES = {
+  const SPRITES = Object.assign(Object.create(null), {
     pixel_neko: {
       yOffset: 4,
       rows: [
@@ -219,22 +221,22 @@
       ],
       expr: { eyeY: 11, lx: 10, rx: 19, eyeInk: '#181825', iris: 'var(--agy-pet-primary)', mouth: 'smile' }
     }
-  };
+  });
 
   function getPack(id) {
-    return PACK_BY_ID[id] || null;
+    return hasOwn(PACK_BY_ID, id) ? PACK_BY_ID[id] : null;
   }
 
   function isValidPreset(id) {
-    return Boolean(PACK_BY_ID[id]);
+    return hasOwn(PACK_BY_ID, id);
   }
 
   function isPixelPreset(id) {
-    return Boolean(PACK_BY_ID[id] && PACK_BY_ID[id].pixelated);
+    return Boolean(hasOwn(PACK_BY_ID, id) && PACK_BY_ID[id].pixelated);
   }
 
   function renderPixelSvg(packId) {
-    const spec = SPRITES[packId] || SPRITES.pixel_neko;
+    const spec = hasOwn(SPRITES, packId) ? SPRITES[packId] : SPRITES.pixel_neko;
     const bodyRects = rowsToRects(spec.rows, spec.yOffset);
     const exprs = buildPixelExpressions(spec.expr);
     return `<svg viewBox="0 0 32 32" width="100%" height="100%" shape-rendering="crispEdges" aria-hidden="true">`

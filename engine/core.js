@@ -69,7 +69,13 @@
   const VALID_COMPANION_DOCK = new Set(['composer', 'corner']);
   const VALID_MEDIA_EXTS = new Set(['.mp4', '.webm', '.webp', '.gif', '.png', '.jpg', '.jpeg']);
   const SAFE_THEME_ASSET_RE = /^[a-zA-Z0-9._-]{1,120}\.(webp|png|jpg|jpeg|gif|avif|svg)$/;
+  const SAFE_MEDIA_FILENAME_RE = /^(?!\.)(?!.*\.\.)[a-zA-Z0-9._-]{1,120}\.(webp|png|jpg|jpeg|gif|avif|svg|mp4|webm)$/i;
+  const DATA_IMAGE_PREFIX_RE = /^(data:image\/[a-z0-9.+-]+(?:;charset=[a-z0-9._-]+|;utf8)?(?:;base64)?,)(.*)$/i;
   const BLUR_CACHE_MAX = 12;
+
+  function hasOwn(obj, k) {
+    return Boolean(obj && typeof k === 'string' && Object.prototype.hasOwnProperty.call(obj, k));
+  }
 
   const PALETTE_STRING_KEYS = [
     'primary', 'secondary', 'glow', 'secondaryGlow', 'overlayRgb', 'bg', 'frameBg',
@@ -121,14 +127,60 @@
   }
 
   function safeCssUrl(url) {
-    return String(url || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/'/g, '%27').replace(/[\r\n]/g, '');
+    const cleaned = String(url || '').replace(/[\x00-\x1f\x7f]/g, '').trim();
+    if (!cleaned) return '';
+    const encodeChars = (s) => s
+      .replace(/\\/g, '%5C')
+      .replace(/"/g, '%22')
+      .replace(/'/g, '%27')
+      .replace(/\(/g, '%28')
+      .replace(/\)/g, '%29')
+      .replace(/</g, '%3C')
+      .replace(/>/g, '%3E')
+      .replace(/;/g, '%3B');
+    const dm = cleaned.match(DATA_IMAGE_PREFIX_RE);
+    if (dm) {
+      return dm[1] + encodeChars(dm[2]);
+    }
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(cleaned)) {
+      if (!/^(https?:\/\/|theme-asset:\/\/)/i.test(cleaned)) {
+        return '';
+      }
+      if (/^theme-asset:\/\//i.test(cleaned)) {
+        const name = cleaned.slice('theme-asset://'.length);
+        return SAFE_THEME_ASSET_RE.test(name) ? cleaned : '';
+      }
+      return encodeChars(cleaned);
+    }
+    return encodeChars(cleaned);
+  }
+
+  function sanitizeMediaUrl(val, opts) {
+    if (typeof val !== 'string') return '';
+    const trimmed = val.replace(/[\x00-\x1f\x7f]/g, '').trim();
+    if (!trimmed) return '';
+    if (opts && opts.allowNone && trimmed === 'none') return 'none';
+    if (DATA_IMAGE_PREFIX_RE.test(trimmed)) {
+      return safeCssUrl(trimmed);
+    }
+    if (/^https?:\/\//i.test(trimmed)) {
+      return safeCssUrl(trimmed);
+    }
+    if (/^theme-asset:\/\//i.test(trimmed)) {
+      const name = trimmed.slice('theme-asset://'.length);
+      return SAFE_THEME_ASSET_RE.test(name) ? trimmed : '';
+    }
+    if (SAFE_MEDIA_FILENAME_RE.test(trimmed)) {
+      return trimmed;
+    }
+    return '';
   }
 
   function safeCssToken(val) {
     if (typeof val !== 'string') return '';
     const trimmed = val.trim();
     if (!trimmed || trimmed.length > 260) return '';
-    if (/[;{}<>]|url\s*\(|expression\s*\(|@import/i.test(trimmed)) return '';
+    if (/["'\\;{}<>\r\n\x00-\x1f\x7f]|url\s*\(|image-set\s*\(|expression\s*\(|@import/i.test(trimmed)) return '';
     return trimmed;
   }
 
@@ -162,7 +214,9 @@
     const base = { idle: '', working: '', done: '' };
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
     ['idle', 'working', 'done'].forEach((k) => {
-      if (typeof raw[k] === 'string') base[k] = raw[k].trim();
+      if (hasOwn(raw, k) && typeof raw[k] === 'string') {
+        base[k] = sanitizeMediaUrl(raw[k], { allowNone: false });
+      }
     });
     return base;
   }
@@ -230,8 +284,8 @@
   }
 
   function resolveThemeKey(name, fallback) {
-    if (name && THEMES[name]) return name;
-    if (fallback && THEMES[fallback]) return fallback;
+    if (hasOwn(THEMES, name)) return name;
+    if (hasOwn(THEMES, fallback)) return fallback;
     return DEFAULT_THEME_KEY;
   }
 
@@ -240,12 +294,12 @@
     const themeName = resolveThemeKey(localStorage.getItem(STORAGE_THEME) || init.themeName, DEFAULT_THEME_KEY);
     const bubbleName = resolveThemeKey(localStorage.getItem(STORAGE_BUBBLE) || init.bubbleName, themeName);
     const rawInput = localStorage.getItem(STORAGE_INPUT) || init.inputStyle || 'sync';
-    const inputStyle = INPUT_STYLES[rawInput] ? rawInput : 'sync';
+    const inputStyle = hasOwn(INPUT_STYLES, rawInput) ? rawInput : 'sync';
     const dimming = clampInt(localStorage.getItem(STORAGE_DIMMING) ?? init.dimming, 15, 92, 69);
     const wpEnabled = readBool(STORAGE_WP_ENABLED, init.wpEnabled, true);
-    const customWp = localStorage.getItem(STORAGE_CUSTOM_WP) ?? init.customWp ?? '';
-    const userAvatar = localStorage.getItem(STORAGE_USER_AVATAR) ?? init.userAvatar ?? '';
-    const agentAvatar = localStorage.getItem(STORAGE_AGENT_AVATAR) ?? init.agentAvatar ?? '';
+    const customWp = sanitizeMediaUrl(localStorage.getItem(STORAGE_CUSTOM_WP) ?? init.customWp ?? '', { allowNone: false });
+    const userAvatar = sanitizeMediaUrl(localStorage.getItem(STORAGE_USER_AVATAR) ?? init.userAvatar ?? '', { allowNone: true });
+    const agentAvatar = sanitizeMediaUrl(localStorage.getItem(STORAGE_AGENT_AVATAR) ?? init.agentAvatar ?? '', { allowNone: true });
     const glassBlur = clampInt(localStorage.getItem(STORAGE_GLASS_BLUR) ?? init.glassBlur, 0, 16, 3);
     const avatarSize = clampInt(localStorage.getItem(STORAGE_AVATAR_SIZE) ?? init.avatarSize, 22, 52, 32);
     const avatarRadius = clampInt(localStorage.getItem(STORAGE_AVATAR_RADIUS) ?? init.avatarRadius, 0, 50, 50);
@@ -276,8 +330,8 @@
     const bubbleRadius = rawBubbleRad > 0 ? clampInt(rawBubbleRad, 6, 20, 0) : 0;
 
     const autoColorScheme = readBool(STORAGE_AUTO_SCHEME, init.autoColorScheme, false);
-    const defaultDay = THEMES['Porcelain Daylight'] ? 'Porcelain Daylight' : DEFAULT_THEME_KEY;
-    const defaultNight = THEMES['WLOP Cosmic'] ? 'WLOP Cosmic' : DEFAULT_THEME_KEY;
+    const defaultDay = hasOwn(THEMES, 'Porcelain Daylight') ? 'Porcelain Daylight' : DEFAULT_THEME_KEY;
+    const defaultNight = hasOwn(THEMES, 'WLOP Cosmic') ? 'WLOP Cosmic' : DEFAULT_THEME_KEY;
     const dayTheme = resolveThemeKey(localStorage.getItem(STORAGE_DAY_THEME) || init.dayTheme, defaultDay);
     const nightTheme = resolveThemeKey(localStorage.getItem(STORAGE_NIGHT_THEME) || init.nightTheme, defaultNight);
     const language = sanitizeLanguage(localStorage.getItem(STORAGE_LANGUAGE) ?? init.language ?? 'en');
@@ -301,12 +355,12 @@
   function normalizeState(raw) {
     const themeName = resolveThemeKey(raw.themeName, DEFAULT_THEME_KEY);
     const bubbleName = resolveThemeKey(raw.bubbleName, themeName);
-    const inputStyle = INPUT_STYLES[raw.inputStyle] ? raw.inputStyle : 'sync';
+    const inputStyle = hasOwn(INPUT_STYLES, raw.inputStyle) ? raw.inputStyle : 'sync';
     const dimming = clampInt(raw.dimming, 15, 92, 69);
     const wpEnabled = Boolean(raw.wpEnabled);
-    const customWp = typeof raw.customWp === 'string' ? raw.customWp : '';
-    const userAvatar = typeof raw.userAvatar === 'string' ? raw.userAvatar : '';
-    const agentAvatar = typeof raw.agentAvatar === 'string' ? raw.agentAvatar : '';
+    const customWp = sanitizeMediaUrl(raw.customWp, { allowNone: false });
+    const userAvatar = sanitizeMediaUrl(raw.userAvatar, { allowNone: true });
+    const agentAvatar = sanitizeMediaUrl(raw.agentAvatar, { allowNone: true });
     const glassBlur = clampInt(raw.glassBlur, 0, 16, 3);
     const avatarSize = clampInt(raw.avatarSize, 22, 52, 32);
     const avatarRadius = clampInt(raw.avatarRadius, 0, 50, 50);
@@ -333,8 +387,8 @@
     const bubbleRadius = rawBr > 0 ? clampInt(rawBr, 6, 20, 0) : 0;
 
     const autoColorScheme = Boolean(raw.autoColorScheme);
-    const defaultDay = THEMES['Porcelain Daylight'] ? 'Porcelain Daylight' : DEFAULT_THEME_KEY;
-    const defaultNight = THEMES['WLOP Cosmic'] ? 'WLOP Cosmic' : DEFAULT_THEME_KEY;
+    const defaultDay = hasOwn(THEMES, 'Porcelain Daylight') ? 'Porcelain Daylight' : DEFAULT_THEME_KEY;
+    const defaultNight = hasOwn(THEMES, 'WLOP Cosmic') ? 'WLOP Cosmic' : DEFAULT_THEME_KEY;
     const dayTheme = resolveThemeKey(raw.dayTheme, defaultDay);
     const nightTheme = resolveThemeKey(raw.nightTheme, defaultNight);
     const language = sanitizeLanguage(raw.language);
@@ -362,7 +416,7 @@
     if (st.colorMode === 'follow_host' && _AGY.mod.hostBridge && typeof _AGY.mod.hostBridge.readHostTheme === 'function') {
       try { return _AGY.mod.hostBridge.readHostTheme(); } catch (e) {}
     }
-    const base = THEMES[st.themeName] || THEMES[DEFAULT_THEME_KEY] || {};
+    const base = (hasOwn(THEMES, st.themeName) ? THEMES[st.themeName] : THEMES[DEFAULT_THEME_KEY]) || {};
     if (shouldApplyCustomPalette(st, base)) {
       return { ...base, ...st.customPalette };
     }
@@ -385,11 +439,12 @@
 
   function resolveMediaUrl(filename) {
     if (!filename || typeof filename !== 'string') return '';
-    const trimmed = filename.trim();
+    const trimmed = filename.replace(/[\x00-\x1f\x7f]/g, '').trim();
     if (!trimmed) return '';
     if (trimmed.startsWith('data:') || trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-      return trimmed;
+      return safeCssUrl(trimmed);
     }
+    if (!SAFE_MEDIA_FILENAME_RE.test(trimmed)) return '';
     const api = window.__AGY_MEDIA_API__;
     if (api && api.baseUrl && api.token) {
       return `${api.baseUrl}/media/${encodeURIComponent(trimmed)}?t=${encodeURIComponent(api.token)}`;
@@ -692,8 +747,8 @@
       ALL_STORAGE_KEYS.forEach((k) => localStorage.removeItem(k));
       localStorage.removeItem('agy_last_visual_profile_v5');
     } catch (e) {}
-    const defaultDay = THEMES['Porcelain Daylight'] ? 'Porcelain Daylight' : DEFAULT_THEME_KEY;
-    const defaultNight = THEMES['WLOP Cosmic'] ? 'WLOP Cosmic' : DEFAULT_THEME_KEY;
+    const defaultDay = hasOwn(THEMES, 'Porcelain Daylight') ? 'Porcelain Daylight' : DEFAULT_THEME_KEY;
+    const defaultNight = hasOwn(THEMES, 'WLOP Cosmic') ? 'WLOP Cosmic' : DEFAULT_THEME_KEY;
     return applyTheme({
       themeName: DEFAULT_THEME_KEY,
       bubbleName: DEFAULT_THEME_KEY,
@@ -740,14 +795,14 @@
     }
 
     const isFollowHost = st.colorMode === 'follow_host';
-    const baseMainTheme = THEMES[st.themeName] || THEMES[DEFAULT_THEME_KEY] || {};
+    const baseMainTheme = (hasOwn(THEMES, st.themeName) ? THEMES[st.themeName] : THEMES[DEFAULT_THEME_KEY]) || {};
     const applyPal = !isFollowHost && shouldApplyCustomPalette(st, baseMainTheme);
     const mainTheme = isFollowHost
       ? ((_AGY.mod.hostBridge && typeof _AGY.mod.hostBridge.readHostTheme === 'function')
         ? _AGY.mod.hostBridge.readHostTheme()
         : baseMainTheme)
       : (applyPal ? { ...baseMainTheme, ...st.customPalette } : baseMainTheme);
-    const rawBubbleTheme = THEMES[st.bubbleName] || baseMainTheme;
+    const rawBubbleTheme = hasOwn(THEMES, st.bubbleName) ? THEMES[st.bubbleName] : baseMainTheme;
     const bubbleTheme = (applyPal && st.bubbleName === st.themeName)
       ? { ...rawBubbleTheme, ...st.customPalette }
       : rawBubbleTheme;
@@ -2197,7 +2252,7 @@
     const st = getState();
     if (!st.autoColorScheme || st.colorMode === 'follow_host') return;
     const target = isLightSystem ? st.dayTheme : st.nightTheme;
-    if (target && THEMES[target] && st.themeName !== target) {
+    if (hasOwn(THEMES, target) && st.themeName !== target) {
       applyTheme({ themeName: target, bubbleName: target });
     }
   }
@@ -2208,8 +2263,11 @@
   _AGY.INPUT_STYLES = INPUT_STYLES;
   _AGY.CHECK_SVG = CHECK_SVG;
   _AGY.CONFIG_KEYS = CONFIG_KEYS;
+  _AGY.hasOwn = hasOwn;
   _AGY.escapeHtml = escapeHtml;
   _AGY.safeCssUrl = safeCssUrl;
+  _AGY.safeCssToken = safeCssToken;
+  _AGY.sanitizeMediaUrl = sanitizeMediaUrl;
   _AGY.getState = getState;
   _AGY.getEffectiveTheme = getEffectiveTheme;
   _AGY.applyTheme = applyTheme;
@@ -2267,7 +2325,7 @@
       const initSt = getState();
       if (initSt.autoColorScheme && initSt.colorMode !== 'follow_host') {
         const target = mql.matches ? initSt.dayTheme : initSt.nightTheme;
-        if (target && THEMES[target] && initSt.themeName !== target) {
+        if (hasOwn(THEMES, target) && initSt.themeName !== target) {
           applyTheme({ themeName: target, bubbleName: target });
           autoAppliedOnBoot = true;
         }
