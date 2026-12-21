@@ -1,7 +1,7 @@
 (() => {
   if (typeof AGY !== 'object' || !AGY.mod) return;
 
-  const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
+  const clamp = (v, min, max) => (!Number.isFinite(v) ? min : v < min ? min : v > max ? max : v);
 
   function parseRgbChannel(token) {
     const t = String(token || '').trim();
@@ -13,32 +13,56 @@
     return parseFloat(t);
   }
 
-  function toRgbTuple(color) {
+  function parseAlphaChannel(token) {
+    const t = String(token || '').trim();
+    if (!t) return NaN;
+    if (t.endsWith('%')) {
+      const pct = parseFloat(t.slice(0, -1));
+      return Number.isFinite(pct) ? clamp(pct / 100, 0, 1) : NaN;
+    }
+    const v = parseFloat(t);
+    return Number.isFinite(v) ? clamp(v, 0, 1) : NaN;
+  }
+
+  function toRgbaTuple(color) {
     if (Array.isArray(color) && color.length >= 3) {
+      const a = color.length >= 4 && Number.isFinite(Number(color[3])) ? clamp(Number(color[3]), 0, 1) : 1;
       return [
         clamp(Math.round(Number(color[0]) || 0), 0, 255),
         clamp(Math.round(Number(color[1]) || 0), 0, 255),
-        clamp(Math.round(Number(color[2]) || 0), 0, 255)
+        clamp(Math.round(Number(color[2]) || 0), 0, 255),
+        a
       ];
     }
     if (typeof color === 'string') {
       const trimmed = color.trim();
       const hex = trimmed.replace(/^#/, '');
       if (/^[0-9a-fA-F]{8}$/.test(hex)) {
-        return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
+        return [
+          parseInt(hex.slice(0, 2), 16),
+          parseInt(hex.slice(2, 4), 16),
+          parseInt(hex.slice(4, 6), 16),
+          parseInt(hex.slice(6, 8), 16) / 255
+        ];
       }
       if (/^[0-9a-fA-F]{6}$/.test(hex)) {
-        return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
+        return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16), 1];
       }
       if (/^[0-9a-fA-F]{4}$/.test(hex)) {
-        return [parseInt(hex[0] + hex[0], 16), parseInt(hex[1] + hex[1], 16), parseInt(hex[2] + hex[2], 16)];
+        return [
+          parseInt(hex[0] + hex[0], 16),
+          parseInt(hex[1] + hex[1], 16),
+          parseInt(hex[2] + hex[2], 16),
+          parseInt(hex[3] + hex[3], 16) / 255
+        ];
       }
       if (/^[0-9a-fA-F]{3}$/.test(hex)) {
-        return [parseInt(hex[0] + hex[0], 16), parseInt(hex[1] + hex[1], 16), parseInt(hex[2] + hex[2], 16)];
+        return [parseInt(hex[0] + hex[0], 16), parseInt(hex[1] + hex[1], 16), parseInt(hex[2] + hex[2], 16), 1];
       }
       const srgbMatch = /^color\(\s*srgb\s+([^)]+)\s*\)$/i.exec(trimmed);
       if (srgbMatch) {
-        const body = srgbMatch[1].split('/')[0].trim();
+        const slashParts = srgbMatch[1].split('/');
+        const body = slashParts[0].trim();
         const parts = body.split(/\s+/).filter(Boolean);
         if (parts.length >= 3) {
           const parseUnit = (tok) => {
@@ -52,36 +76,52 @@
           const r = parseUnit(parts[0]);
           const g = parseUnit(parts[1]);
           const b = parseUnit(parts[2]);
-          if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+          const a = slashParts.length > 1 ? parseAlphaChannel(slashParts[1]) : 1;
+          if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b) && Number.isFinite(a)) {
             return [
               clamp(Math.round(r), 0, 255),
               clamp(Math.round(g), 0, 255),
-              clamp(Math.round(b), 0, 255)
+              clamp(Math.round(b), 0, 255),
+              a
             ];
           }
         }
       }
       const rgbMatch = /^rgba?\(\s*([^)]+)\s*\)$/i.exec(trimmed);
       if (rgbMatch) {
-        const body = rgbMatch[1].split('/')[0].trim();
-        const parts = body.includes(',')
+        const slashParts = rgbMatch[1].split('/');
+        const body = slashParts[0].trim();
+        const hasComma = body.includes(',');
+        const parts = hasComma
           ? body.split(',').map((p) => p.trim())
           : body.split(/\s+/).filter(Boolean);
         if (parts.length >= 3) {
           const r = parseRgbChannel(parts[0]);
           const g = parseRgbChannel(parts[1]);
           const b = parseRgbChannel(parts[2]);
-          if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+          let a = 1;
+          if (slashParts.length > 1) {
+            a = parseAlphaChannel(slashParts[1]);
+          } else if (hasComma && parts.length >= 4) {
+            a = parseAlphaChannel(parts[3]);
+          }
+          if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b) && Number.isFinite(a)) {
             return [
               clamp(Math.round(r), 0, 255),
               clamp(Math.round(g), 0, 255),
-              clamp(Math.round(b), 0, 255)
+              clamp(Math.round(b), 0, 255),
+              a
             ];
           }
         }
       }
     }
-    return [0, 0, 0];
+    return null;
+  }
+
+  function toRgbTuple(color) {
+    const rgba = toRgbaTuple(color);
+    return rgba ? [rgba[0], rgba[1], rgba[2]] : [0, 0, 0];
   }
 
   function rgbToHex(rgb) {
@@ -379,7 +419,7 @@
   }
 
   AGY.mod.palette = {
-    toRgbTuple, rgbToHex, rgbaStr, rgbStr, mixRgb, relLuminance,
+    clamp, toRgbaTuple, toRgbTuple, rgbToHex, rgbaStr, rgbStr, mixRgb, relLuminance,
     contrastRatio, ensureContrast, buildPaletteFromSamples, extractFromImage
   };
 })();

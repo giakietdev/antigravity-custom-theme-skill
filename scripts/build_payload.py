@@ -326,7 +326,7 @@ def build_payload(
     )
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(compiled, encoding="utf-8")
+    out_path.write_text(compiled, encoding="utf-8", newline="\n")
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     size_kb = out_path.stat().st_size / 1024.0

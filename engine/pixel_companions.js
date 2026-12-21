@@ -82,7 +82,6 @@
       + (opts.mouth === 'cat'
         ? `<rect x="15" y="${my - 1}" width="2" height="1" fill="#fb7185"/>`
           + `<rect x="13" y="${my}" width="2" height="1" fill="${ink}"/>`
-          + `<rect x="15" y="${my - 1}" width="2" height="1" fill="#fb7185"/>`
           + `<rect x="17" y="${my}" width="2" height="1" fill="${ink}"/>`
         : `<rect x="14" y="${my}" width="4" height="1" fill="${ink}"/>`)
       + `</g>`;

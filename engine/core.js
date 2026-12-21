@@ -788,8 +788,32 @@
   }
 
   function applyTheme(overrides = {}, opts = {}) {
-    const st = normalizeState({ ...getState(), ...overrides });
-    persistState(st, overrides, opts);
+    const prevSt = getState();
+    const mergedOverrides = { ...overrides };
+    if (
+      prevSt.colorMode === 'follow_host' &&
+      mergedOverrides.colorMode === 'preset' &&
+      mergedOverrides.themeName === undefined &&
+      (mergedOverrides.autoColorScheme !== undefined ? Boolean(mergedOverrides.autoColorScheme) : prevSt.autoColorScheme) &&
+      typeof window.matchMedia === 'function'
+    ) {
+      const isLightSys = Boolean(window.matchMedia('(prefers-color-scheme: light)').matches);
+      const dayCandidate = resolveThemeKey(
+        mergedOverrides.dayTheme || prevSt.dayTheme,
+        hasOwn(THEMES, 'Porcelain Daylight') ? 'Porcelain Daylight' : DEFAULT_THEME_KEY
+      );
+      const nightCandidate = resolveThemeKey(
+        mergedOverrides.nightTheme || prevSt.nightTheme,
+        hasOwn(THEMES, 'WLOP Cosmic') ? 'WLOP Cosmic' : DEFAULT_THEME_KEY
+      );
+      const autoTarget = isLightSys ? dayCandidate : nightCandidate;
+      if (hasOwn(THEMES, autoTarget)) {
+        mergedOverrides.themeName = autoTarget;
+        if (mergedOverrides.bubbleName === undefined) mergedOverrides.bubbleName = autoTarget;
+      }
+    }
+    const st = normalizeState({ ...prevSt, ...mergedOverrides });
+    persistState(st, mergedOverrides, opts);
     if (typeof _AGY.setLang === 'function') {
       _AGY.setLang(st.language);
     }

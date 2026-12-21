@@ -519,6 +519,17 @@
     renderSceneBar(dialog, st, c);
   }
 
+  function hasRichFx(st) {
+    return Boolean(
+      st && (
+        (typeof st.ambientFx === 'string' && st.ambientFx !== 'off') ||
+        st.composerAura ||
+        st.typingSparks ||
+        st.companionEnabled
+      )
+    );
+  }
+
   function deriveActiveScene(st) {
     if (
       st.colorMode === 'follow_host' &&
@@ -542,9 +553,8 @@
       return 'deep_focus';
     }
     if (
-      st.colorMode === 'preset' &&
-      st.wpEnabled &&
-      (st.ambientFx !== 'off' || st.composerAura || st.companionEnabled)
+      (st.colorMode === 'follow_host' || st.wpEnabled) &&
+      hasRichFx(st)
     ) {
       return 'full_visuals';
     }
@@ -562,11 +572,10 @@
   }
 
   function saveVisualSnapshotIfRich(st) {
-    const isRich = st.colorMode === 'preset' && (st.ambientFx !== 'off' || st.composerAura || st.typingSparks || st.companionEnabled);
-    if (!isRich && readVisualSnapshot()) return;
+    if (!hasRichFx(st)) return;
     try {
       localStorage.setItem(SCENE_SNAPSHOT_KEY, JSON.stringify({
-        colorMode: st.colorMode,
+        colorMode: st.colorMode === 'follow_host' ? 'follow_host' : 'preset',
         wpEnabled: Boolean(st.wpEnabled),
         ambientFx: st.ambientFx,
         composerAura: Boolean(st.composerAura),
@@ -582,15 +591,15 @@
     let patch = null;
     if (sceneId === 'full_visuals') {
       const snap = readVisualSnapshot();
-      patch = snap
+      patch = hasRichFx(snap)
         ? {
             colorMode: snap.colorMode === 'follow_host' ? 'follow_host' : 'preset',
             wpEnabled: snap.wpEnabled !== undefined ? Boolean(snap.wpEnabled) : true,
-            ambientFx: snap.ambientFx || 'stardust',
-            composerAura: snap.composerAura !== undefined ? Boolean(snap.composerAura) : true,
+            ambientFx: (typeof snap.ambientFx === 'string' && snap.ambientFx) ? snap.ambientFx : 'off',
+            composerAura: Boolean(snap.composerAura),
             typingSparks: Boolean(snap.typingSparks),
-            horizonGlow: snap.horizonGlow !== undefined ? Boolean(snap.horizonGlow) : true,
-            companionEnabled: snap.companionEnabled !== undefined ? Boolean(snap.companionEnabled) : true
+            horizonGlow: Boolean(snap.horizonGlow),
+            companionEnabled: Boolean(snap.companionEnabled)
           }
         : {
             colorMode: 'preset',
@@ -602,7 +611,13 @@
           };
     } else if (sceneId === 'deep_focus') {
       saveVisualSnapshotIfRich(cur);
+      const snap = readVisualSnapshot();
+      const comingFromSilentEco = cur.colorMode === 'follow_host' && !cur.wpEnabled;
+      const nextColorMode = comingFromSilentEco
+        ? ((snap && snap.colorMode === 'follow_host') ? 'follow_host' : 'preset')
+        : cur.colorMode;
       patch = {
+        colorMode: nextColorMode,
         wpEnabled: true,
         ambientFx: 'off',
         composerAura: false,
@@ -1219,6 +1234,12 @@
     const pixelPresets = getCompanionGroupIds('pixel32', FALLBACK_PIXEL_PRESETS);
     const svgPresets = getCompanionGroupIds('svg', FALLBACK_SVG_PRESETS);
     const pixMod = AGY.mod.pixelCompanions || null;
+    const hb = AGY.mod.hostBridge || null;
+    const liveAccent = (st.accentMode === 'follow_model' && hb && typeof hb.getActiveAccent === 'function')
+      ? hb.getActiveAccent()
+      : null;
+    const petPrimary = esc((liveAccent && liveAccent.primary) || c.primary);
+    const petSecondary = esc((liveAccent && liveAccent.secondary) || c.secondary);
 
     return `
       <div style="border:1px solid ${c.accentBorder};background:${c.cardBg};border-radius:12px;padding:15px 18px;margin-bottom:16px;display:flex;flex-direction:column;gap:14px;">
@@ -1281,7 +1302,7 @@
               return `
                 <div class="agy-comp-card" data-preset="${esc(key)}" style="border-radius:11px;border:${isSel ? c.cardSelBorder : '1px solid ' + c.border};background:${isSel ? c.cardSelBg : c.inputBg};padding:11px 12px;cursor:pointer;display:flex;flex-direction:column;gap:8px;transition:border-color 0.15s ease;">
                   <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                    <div class="agy-pixel-thumb" style="width:52px;height:52px;border-radius:10px;border:1px solid ${c.border};background:${c.btnBg};display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;--agy-pet-primary:${esc(c.primary)};--agy-pet-secondary:${esc(c.secondary)};">
+                    <div class="agy-pixel-thumb" style="width:52px;height:52px;border-radius:10px;border:1px solid ${c.border};background:${c.btnBg};display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;--agy-pet-primary:${petPrimary};--agy-pet-secondary:${petSecondary};">
                       ${svgThumb}
                     </div>
                     <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
@@ -1572,7 +1593,7 @@
     body.querySelectorAll('.agy-preset-card').forEach((card) => {
       card.addEventListener('click', () => {
         const name = card.dataset.name;
-        AGY.applyTheme({ themeName: name, bubbleName: name, customWp: '', customPalette: null });
+        AGY.applyTheme({ colorMode: 'preset', themeName: name, bubbleName: name, customWp: '', customPalette: null });
         statusBanner = '';
         render(false);
       });

@@ -86,10 +86,22 @@
     return rgb;
   }
 
-  function parseCssColor(val) {
+  function parseCssColor(val, bgRgb) {
     if (typeof val !== 'string') return null;
     const trimmed = val.trim();
     if (!trimmed || !COLOR_RE.test(trimmed)) return null;
+    const p = pal();
+    if (typeof p.toRgbaTuple === 'function') {
+      const rgba = p.toRgbaTuple(trimmed);
+      if (!rgba) return null;
+      const alpha = rgba[3];
+      if (!Number.isFinite(alpha) || alpha <= 0.01) return null;
+      const rgb = [rgba[0], rgba[1], rgba[2]];
+      if (alpha < 0.999 && Array.isArray(bgRgb) && bgRgb.length >= 3) {
+        return mix(bgRgb, rgb, alpha);
+      }
+      return rgb;
+    }
     return toRgb(trimmed);
   }
 
@@ -169,19 +181,19 @@
     const isLight = raw.isLight;
 
     const bgRgb = parseCssColor(raw.background) || (isLight ? [248, 250, 252] : [15, 23, 42]);
-    const fgRgb = parseCssColor(raw.foreground) || (isLight ? [15, 23, 42] : [241, 245, 249]);
-    const cardRgb = parseCssColor(raw.card) || (isLight ? mix(bgRgb, [255, 255, 255], 0.45) : mix(bgRgb, [30, 41, 59], 0.35));
-    const sidebarRgb = parseCssColor(raw.sidebar) || (isLight ? mix(bgRgb, [226, 232, 240], 0.25) : mix(bgRgb, [8, 12, 22], 0.28));
+    const fgRgb = parseCssColor(raw.foreground, bgRgb) || (isLight ? [15, 23, 42] : [241, 245, 249]);
+    const cardRgb = parseCssColor(raw.card, bgRgb) || (isLight ? mix(bgRgb, [255, 255, 255], 0.45) : mix(bgRgb, [30, 41, 59], 0.35));
+    const sidebarRgb = parseCssColor(raw.sidebar, bgRgb) || (isLight ? mix(bgRgb, [226, 232, 240], 0.25) : mix(bgRgb, [8, 12, 22], 0.28));
     const modalRgb = isLight ? mix(cardRgb, [255, 255, 255], 0.28) : mix(bgRgb, [10, 15, 26], 0.22);
 
-    const rawPrimaryRgb = parseCssColor(raw.primary) || parseCssColor(raw.link) || (isLight ? [37, 99, 235] : [56, 189, 248]);
-    const linkRgb = parseCssColor(raw.link);
-    const homeGlowRgb = parseCssColor(raw.homeGlow);
+    const rawPrimaryRgb = parseCssColor(raw.primary, bgRgb) || parseCssColor(raw.link, bgRgb) || (isLight ? [37, 99, 235] : [56, 189, 248]);
+    const linkRgb = parseCssColor(raw.link, bgRgb);
+    const homeGlowRgb = parseCssColor(raw.homeGlow, bgRgb);
     const rawSecondaryRgb = (linkRgb && toHex(linkRgb) !== toHex(rawPrimaryRgb))
       ? linkRgb
       : (homeGlowRgb || mix(rawPrimaryRgb, isLight ? [99, 102, 241] : [129, 140, 248], 0.42));
-    const rawMutedRgb = parseCssColor(raw.mutedFg) || parseCssColor(raw.secondaryFg) || (isLight ? [71, 85, 105] : [168, 182, 204]);
-    const rawBorderRgb = parseCssColor(raw.border) || parseCssColor(raw.cardBorder) || rawPrimaryRgb;
+    const rawMutedRgb = parseCssColor(raw.mutedFg, bgRgb) || parseCssColor(raw.secondaryFg, bgRgb) || (isLight ? [71, 85, 105] : [168, 182, 204]);
+    const rawBorderRgb = parseCssColor(raw.border, bgRgb) || parseCssColor(raw.cardBorder, bgRgb) || rawPrimaryRgb;
 
     const primaryRgb = clampContrast(rawPrimaryRgb, [modalRgb, cardRgb, bgRgb], 4.5, isLight);
     const secondaryRgb = clampContrast(rawSecondaryRgb, [modalRgb, cardRgb, bgRgb], 4.5, isLight);
@@ -307,9 +319,28 @@
     };
   }
 
-  function readModelLabel() {
-    if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return '';
-    const btn = document.querySelector(MODEL_TRIGGER_SELECTOR);
+  function findModelTrigger(preferredTarget) {
+    if (preferredTarget && typeof preferredTarget.closest === 'function') {
+      const composer = preferredTarget.closest('.surface-composer');
+      if (composer && typeof composer.querySelector === 'function') {
+        const localBtn = composer.querySelector(MODEL_TRIGGER_SELECTOR);
+        if (localBtn) return localBtn;
+      }
+    }
+    if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return null;
+    const activeEl = document.activeElement;
+    if (activeEl && typeof activeEl.closest === 'function') {
+      const activeComposer = activeEl.closest('.surface-composer');
+      if (activeComposer && typeof activeComposer.querySelector === 'function') {
+        const localBtn = activeComposer.querySelector(MODEL_TRIGGER_SELECTOR);
+        if (localBtn) return localBtn;
+      }
+    }
+    return document.querySelector(MODEL_TRIGGER_SELECTOR);
+  }
+
+  function readModelLabel(btnOverride) {
+    const btn = btnOverride || (modelTriggerEl && modelTriggerEl.isConnected !== false ? modelTriggerEl : null) || findModelTrigger();
     if (!btn) return '';
     const dataLabel = typeof btn.getAttribute === 'function' ? (btn.getAttribute('data-model-label') || '') : '';
     const ariaLabel = typeof btn.getAttribute === 'function' ? (btn.getAttribute('aria-label') || '') : '';
@@ -374,8 +405,8 @@
     return activeAccentState;
   }
 
-  function applyLiveModelAccent() {
-    const label = readModelLabel();
+  function applyLiveModelAccent(btnOverride) {
+    const label = readModelLabel(btnOverride);
     detectedModelLabel = label;
     const t = currentThemeRef || {};
     const light = Boolean(t.isLight);
@@ -401,13 +432,13 @@
     }
   }
 
-  function rebindModelTrigger() {
+  function rebindModelTrigger(focusTarget) {
     if (currentAccentMode !== 'follow_model') return;
     if (!modelAc && typeof AbortController !== 'undefined' && document && typeof document.addEventListener === 'function') {
       modelAc = new AbortController();
-      document.addEventListener('focusin', () => rebindModelTrigger(), { passive: true, signal: modelAc.signal });
+      document.addEventListener('focusin', (ev) => rebindModelTrigger(ev && ev.target), { passive: true, signal: modelAc.signal });
     }
-    const btn = typeof document.querySelector === 'function' ? document.querySelector(MODEL_TRIGGER_SELECTOR) : null;
+    const btn = findModelTrigger(focusTarget);
     if (!btn) {
       if (modelTriggerEl && modelObserver) {
         try { modelObserver.disconnect(); } catch (e) {}
@@ -425,7 +456,7 @@
       if (typeof MutationObserver !== 'undefined') {
         modelObserver = new MutationObserver(() => {
           if (currentAccentMode === 'follow_model') {
-            applyLiveModelAccent();
+            applyLiveModelAccent(btn);
           }
         });
         modelObserver.observe(btn, {
@@ -437,9 +468,9 @@
         });
       }
     }
-    const label = readModelLabel();
+    const label = readModelLabel(btn);
     if (label !== detectedModelLabel || !activeAccentState) {
-      applyLiveModelAccent();
+      applyLiveModelAccent(btn);
     }
   }
 

@@ -17,6 +17,7 @@
   let sparksEnabled = false, currentHoleClip = '', userPaused = false;
   let canvasW = 0, canvasH = 0, canvasDpr = 1, activeSparkCount = 0;
   let particles = [];
+  let accentOverride = null;
   let themeColors = {
     primary: '#fbbf24', secondary: '#38bdf8', isLight: false,
     modalBg: 'rgba(10, 15, 26, 0.94)', borderColor: 'rgba(56, 189, 248, 0.34)', uiTextColor: '#f1f5f9'
@@ -341,9 +342,15 @@
     }
     activeShell = host;
 
+    if (s.accentMode !== 'follow_model') {
+      accentOverride = null;
+    }
     const t = theme || {};
+    const useOverride = s.accentMode === 'follow_model' && accentOverride;
     themeColors = {
-      primary: t.primary || '#fbbf24', secondary: t.secondary || '#38bdf8', isLight: Boolean(t.isLight),
+      primary: (useOverride && accentOverride.primary) || t.primary || '#fbbf24',
+      secondary: (useOverride && accentOverride.secondary) || t.secondary || '#38bdf8',
+      isLight: Boolean(t.isLight),
       modalBg: t.modalBg || 'rgba(10, 15, 26, 0.94)', borderColor: t.borderColor || 'rgba(56, 189, 248, 0.34)',
       uiTextColor: t.uiTextColor || t.textColor || '#f1f5f9'
     };
@@ -405,10 +412,17 @@
   }
 
   function setAccent(accent) {
-    if (!accent || typeof accent !== 'object') return;
+    if (!accent || typeof accent !== 'object') {
+      accentOverride = null;
+      return;
+    }
     if (!accent.primary && !accent.secondary) return;
-    if (accent.primary) themeColors.primary = accent.primary;
-    if (accent.secondary) themeColors.secondary = accent.secondary;
+    accentOverride = {
+      primary: accent.primary || (accentOverride && accentOverride.primary) || '',
+      secondary: accent.secondary || (accentOverride && accentOverride.secondary) || ''
+    };
+    if (accentOverride.primary) themeColors.primary = accentOverride.primary;
+    if (accentOverride.secondary) themeColors.secondary = accentOverride.secondary;
     if (document.getElementById(STYLE_ID)) {
       ensureStyle();
     }
@@ -430,7 +444,7 @@
     if (ac) { try { ac.abort(); } catch (e) {} ac = null; }
     particles = []; activeSparkCount = 0;
     for (let i = 0; i < MAX_SPARKS; i++) sparkPool[i].active = false;
-    activeMode = 'off'; activeVideoName = ''; activeVideoUrl = ''; sparksEnabled = false; activeShell = null;
+    activeMode = 'off'; activeVideoName = ''; activeVideoUrl = ''; sparksEnabled = false; activeShell = null; accentOverride = null;
     for (const id of [CANVAS_ID, AURORA_ID, VIDEO_ID, PAUSE_BTN_ID, STYLE_ID]) {
       const el = document.getElementById(id);
       if (el) el.remove();

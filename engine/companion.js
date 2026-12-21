@@ -480,16 +480,24 @@
         #${ROOT_ID}[data-mode="sleeping"] .agy-pet-zzz { animation:agyPetZzz 2.6s ease-in-out infinite; }
 
         #${ROOT_ID}[data-pixel="1"][data-mode="idle"] .agy-pet-body { animation:agyPetPixelIdle 1.2s steps(2, end) infinite; }
+        #${ROOT_ID}[data-pixel="1"][data-mode="idle"] .agy-pet-eyes { animation:agyPetPixelBlink 4.6s steps(1, end) infinite; }
         #${ROOT_ID}[data-pixel="1"][data-mode="working"] .agy-pet-body { animation:agyPetPixelWork 0.56s steps(2, end) infinite; }
         #${ROOT_ID}[data-pixel="1"][data-mode="done"] .agy-pet-body,
         #${ROOT_ID}[data-pixel="1"][data-mode="poke"] .agy-pet-body { animation:agyPetPixelHop 0.64s steps(4, end) 2; }
+        #${ROOT_ID}[data-pixel="1"][data-mode="done"] .agy-pet-shadow,
+        #${ROOT_ID}[data-pixel="1"][data-mode="poke"] .agy-pet-shadow { animation:none; }
+        #${ROOT_ID}[data-pixel="1"][data-mode="done"] .agy-pet-sparkles { animation:agyPetPixelSparkle 0.8s steps(2, end) infinite; }
         #${ROOT_ID}[data-pixel="1"][data-mode="sleeping"] .agy-pet-body { animation:agyPetPixelSleep 1.8s steps(2, end) infinite; }
+        #${ROOT_ID}[data-pixel="1"][data-mode="sleeping"] .agy-pet-sleep-bubble { animation:agyPetPixelBubble 2.8s steps(2, end) infinite; }
       }
 
       @keyframes agyPetPixelIdle { 0%{transform:translate3d(0,0,0);} 50%{transform:translate3d(0,-2px,0);} 100%{transform:translate3d(0,0,0);} }
+      @keyframes agyPetPixelBlink { 0%,92%,100%{opacity:1;} 95%{opacity:0.15;} }
       @keyframes agyPetPixelWork { 0%{transform:translate3d(0,0,0);} 50%{transform:translate3d(0,-4px,0);} 100%{transform:translate3d(0,0,0);} }
       @keyframes agyPetPixelHop { 0%{transform:translate3d(0,0,0);} 25%{transform:translate3d(0,-6px,0);} 50%{transform:translate3d(0,-10px,0);} 75%{transform:translate3d(0,-4px,0);} 100%{transform:translate3d(0,0,0);} }
       @keyframes agyPetPixelSleep { 0%{transform:translate3d(0,0,0);} 50%{transform:translate3d(0,2px,0);} 100%{transform:translate3d(0,0,0);} }
+      @keyframes agyPetPixelBubble { 0%{transform:translate3d(0,0,0);opacity:0.75;} 50%{transform:translate3d(0,-1px,0);opacity:1;} 100%{transform:translate3d(0,0,0);opacity:0.75;} }
+      @keyframes agyPetPixelSparkle { 0%{opacity:0.45;} 50%{opacity:1;} 100%{opacity:0.45;} }
 
       @keyframes agyPetBreathe { 0%,100%{transform:translate3d(0,0,0) scale(1,1);} 50%{transform:translate3d(0,-2px,0) scale(1.025,0.975);} }
       @keyframes agyPetBlink { 0%,91%,100%{transform:scaleY(1);} 95%{transform:scaleY(0.1);} }
