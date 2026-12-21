@@ -33,6 +33,12 @@ const RASTER_MIME_MAP = {
     '.avif': 'image/avif',
 };
 
+const SAFE_THEME_RASTER_RE = /^[a-zA-Z0-9._-]{1,120}\.(webp|png|jpg|jpeg|gif|avif)$/;
+
+function normalizeDirPath(p) {
+    return process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
+}
+
 function encodeSvg(svgPath) {
     const svgText = fs.readFileSync(svgPath, 'utf8');
     return 'data:image/svg+xml,' + encodeURIComponent(svgText);
@@ -45,14 +51,15 @@ function encodeRaster(imgPath) {
     return `data:${mime};base64,${raw.toString('base64')}`;
 }
 
-function resolveAssetValue(value, themesDir) {
+export function resolveAssetValue(value, themesDir, { inlineAssets = false } = {}) {
     if (typeof value !== 'string') return value;
     const trimmed = value.trim();
     if (
         !trimmed ||
         trimmed.startsWith('data:') ||
         trimmed.startsWith('http://') ||
-        trimmed.startsWith('https://')
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('theme-asset://')
     ) {
         return trimmed;
     }
@@ -68,6 +75,16 @@ function resolveAssetValue(value, themesDir) {
     if (path.extname(assetPath).toLowerCase() === '.svg') {
         return encodeSvg(assetPath);
     }
+
+    if (!inlineAssets) {
+        const expectedAssetsDir = normalizeDirPath(path.join(themesDir, 'assets'));
+        const actualDir = normalizeDirPath(path.dirname(assetPath));
+        const baseName = path.basename(assetPath);
+        if (actualDir === expectedAssetsDir && SAFE_THEME_RASTER_RE.test(baseName)) {
+            return `theme-asset://${baseName}`;
+        }
+    }
+
     return encodeRaster(assetPath);
 }
 
@@ -235,12 +252,15 @@ function parseArgs(argv) {
         engineDir: path.join(REPO_ROOT, 'engine'),
         out: path.join(REPO_ROOT, 'dist', 'theme_payload.js'),
         minify: true,
+        inlineAssets: false,
     };
 
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         if (arg === '--no-minify') {
             opts.minify = false;
+        } else if (arg === '--inline-assets') {
+            opts.inlineAssets = true;
         } else if (arg === '--themes' && argv[i + 1]) {
             opts.themes = path.resolve(argv[++i]);
         } else if (arg === '--out' && argv[i + 1]) {
@@ -249,7 +269,7 @@ function parseArgs(argv) {
             opts.engineDir = path.resolve(argv[++i]);
         } else if (arg === '--help' || arg === '-h') {
             console.log(
-                'Usage: node scripts/build_payload.mjs [--themes <path>] [--out <path>] [--engine-dir <dir>] [--no-minify]'
+                'Usage: node scripts/build_payload.mjs [--themes <path>] [--out <path>] [--engine-dir <dir>] [--no-minify] [--inline-assets]'
             );
             process.exit(0);
         } else {
@@ -259,7 +279,7 @@ function parseArgs(argv) {
     return opts;
 }
 
-export function buildPayload({ themes, engineDir, out, minify = true }) {
+export function buildPayload({ themes, engineDir, out, minify = true, inlineAssets = false }) {
     const t0 = performance.now();
     if (!fs.existsSync(themes)) {
         throw new Error(`themes.json not found: ${themes}`);
@@ -279,7 +299,7 @@ export function buildPayload({ themes, engineDir, out, minify = true }) {
         const copied = { ...cfg };
         for (const key of ASSET_KEYS) {
             if (Object.prototype.hasOwnProperty.call(copied, key)) {
-                copied[key] = resolveAssetValue(copied[key], themesDir);
+                copied[key] = resolveAssetValue(copied[key], themesDir, { inlineAssets });
             }
         }
         resolvedThemes[name] = copied;

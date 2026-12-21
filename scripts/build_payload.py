@@ -13,6 +13,8 @@ import base64
 import io
 import json
 import mimetypes
+import os
+import re
 import sys
 import time
 import urllib.parse
@@ -23,6 +25,7 @@ AVATAR_KEYS = {"userAvatar", "agentAvatar"}
 AVATAR_MAX_DIM = 256
 DEFAULT_MAX_DIM = 2560
 WEBP_QUALITY = 88
+SAFE_THEME_RASTER_RE = re.compile(r"^[a-zA-Z0-9._-]{1,120}\.(webp|png|jpg|jpeg|gif|avif)$")
 
 MODULE_ORDER = (
     "i18n.js",
@@ -83,7 +86,17 @@ def encode_raster(img_path: Path, max_dim: int) -> str:
         return f"data:image/webp;base64,{encoded}"
 
 
-def resolve_asset_value(value: object, themes_dir: Path, max_dim: int) -> object:
+def _norm_dir(path: Path) -> str:
+    resolved = str(path.resolve())
+    return resolved.lower() if os.name == "nt" else resolved
+
+
+def resolve_asset_value(
+    value: object,
+    themes_dir: Path,
+    max_dim: int,
+    inline_assets: bool = False,
+) -> object:
     if not isinstance(value, str):
         return value
     trimmed = value.strip()
@@ -92,6 +105,7 @@ def resolve_asset_value(value: object, themes_dir: Path, max_dim: int) -> object
         or trimmed.startswith("data:")
         or trimmed.startswith("http://")
         or trimmed.startswith("https://")
+        or trimmed.startswith("theme-asset://")
     ):
         return trimmed
 
@@ -103,6 +117,13 @@ def resolve_asset_value(value: object, themes_dir: Path, max_dim: int) -> object
 
     if asset_path.suffix.lower() == ".svg":
         return encode_svg(asset_path)
+
+    if not inline_assets:
+        expected_dir = _norm_dir(themes_dir / "assets")
+        actual_dir = _norm_dir(asset_path.parent)
+        if actual_dir == expected_dir and SAFE_THEME_RASTER_RE.match(asset_path.name):
+            return f"theme-asset://{asset_path.name}"
+
     return encode_raster(asset_path, max_dim)
 
 
@@ -244,7 +265,14 @@ def minify_js_safe(src: str) -> str:
     return "\n".join(cleaned)
 
 
-def build_payload(themes_path: Path, engine_dir: Path, out_path: Path, max_dim: int, minify: bool = True) -> None:
+def build_payload(
+    themes_path: Path,
+    engine_dir: Path,
+    out_path: Path,
+    max_dim: int,
+    minify: bool = True,
+    inline_assets: bool = False,
+) -> None:
     t0 = time.perf_counter()
     if not themes_path.is_file():
         raise FileNotFoundError(f"themes.json not found: {themes_path}")
@@ -266,7 +294,7 @@ def build_payload(themes_path: Path, engine_dir: Path, out_path: Path, max_dim: 
         for key in ASSET_KEYS:
             if key in copied:
                 target_dim = min(max_dim, AVATAR_MAX_DIM) if key in AVATAR_KEYS else max_dim
-                copied[key] = resolve_asset_value(copied[key], themes_dir, target_dim)
+                copied[key] = resolve_asset_value(copied[key], themes_dir, target_dim, inline_assets=inline_assets)
         resolved_themes[name] = copied
 
     raw_engine_bytes = 0
@@ -320,10 +348,18 @@ def main() -> int:
     parser.add_argument("--out", type=Path, default=repo_root / "dist" / "theme_payload.js")
     parser.add_argument("--max-dim", type=int, default=DEFAULT_MAX_DIM)
     parser.add_argument("--no-minify", action="store_true", help="Keep original comments and indentation")
+    parser.add_argument("--inline-assets", action="store_true", help="Base64-inline local raster theme assets instead of theme-asset:// references")
     args = parser.parse_args()
 
     engine_dir = args.engine if args.engine is not None else args.engine_dir
-    build_payload(args.themes, engine_dir, args.out, args.max_dim, minify=not args.no_minify)
+    build_payload(
+        args.themes,
+        engine_dir,
+        args.out,
+        args.max_dim,
+        minify=not args.no_minify,
+        inline_assets=args.inline_assets,
+    )
     return 0
 
 

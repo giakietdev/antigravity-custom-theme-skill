@@ -301,7 +301,7 @@
 
   function mountVideo(st, shell) {
     const api = window.__AGY_MEDIA_API__;
-    const wantVideo = Boolean(st.customVideo && api && api.baseUrl && api.token);
+    const wantVideo = Boolean(st.wpEnabled && st.customVideo && api && api.baseUrl && api.token);
     let video = document.getElementById(VIDEO_ID);
     if (!wantVideo) {
       if (video) video.remove();
@@ -329,7 +329,7 @@
   function sync(st, theme, shell) {
     const s = st || {};
     const mode = typeof s.ambientFx === 'string' && (CANVAS_MODES.has(s.ambientFx) || s.ambientFx === 'aurora') ? s.ambientFx : 'off';
-    const wantVideo = Boolean(s.customVideo);
+    const wantVideo = Boolean(s.wpEnabled && s.customVideo);
     const wantSparks = Boolean(s.typingSparks);
     if (mode === 'off' && !wantVideo && !wantSparks) { destroy(); return; }
 

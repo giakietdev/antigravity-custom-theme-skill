@@ -490,7 +490,10 @@
     const effUserAv = st.userAvatar === 'none' ? '' : (st.userAvatar || theme.userAvatar || '');
     const effAgentAv = st.agentAvatar === 'none' ? '' : (st.agentAvatar || theme.agentAvatar || '');
     const showHint = !isHintDismissed() && st.ambientFx === 'off' && !st.companionEnabled;
-    const wpUrl = st.customWp || theme.wallpaper || '';
+    const resolveThemeWp = (val) => (
+      val && typeof AGY.resolveThemeAssetUrl === 'function' ? AGY.resolveThemeAssetUrl(val) : (val || '')
+    );
+    const wpUrl = st.customWp || resolveThemeWp(theme.wallpaper) || '';
     const hasMediaApi = Boolean(window.__AGY_MEDIA_API__ && window.__AGY_MEDIA_API__.baseUrl);
     const isPresetFont = FONT_PRESETS.some((f) => f.value === st.chatFont);
 
@@ -567,14 +570,15 @@
             const safeName = esc(name);
             const isSel = name === st.themeName;
             const isThLight = Boolean(th.isLight);
-            const thumbBg = th.wallpaper
-              ? `linear-gradient(180deg, rgba(0,0,0,0.12), rgba(14,12,12,0.82)), url('${safeUrl(th.wallpaper)}')`
+            const resolvedThWp = resolveThemeWp(th.wallpaper);
+            const thumbBg = resolvedThWp
+              ? `linear-gradient(180deg, rgba(0,0,0,0.12), rgba(14,12,12,0.82)), url('${safeUrl(resolvedThWp)}')`
               : (th.pureBg || th.bg || '#111827');
             const ornStyle = th.isOrnament
               ? 'right:10px;bottom:8px;width:72px;height:22px;background-position:center;'
               : 'right:12px;bottom:4px;width:40px;height:34px;background-position:bottom center;';
-            const nameInk = isThLight && !th.wallpaper ? '#0f172a' : '#ffffff';
-            const nameShadow = isThLight && !th.wallpaper ? 'none' : '0 1px 4px rgba(0,0,0,0.78)';
+            const nameInk = isThLight && !resolvedThWp ? '#0f172a' : '#ffffff';
+            const nameShadow = isThLight && !resolvedThWp ? 'none' : '0 1px 4px rgba(0,0,0,0.78)';
             return `
               <div class="agy-preset-card" data-name="${safeName}" style="border-radius:12px;border:${isSel ? c.cardSelBorder : '1px solid ' + c.border};background:${c.cardBg};overflow:hidden;cursor:pointer;display:flex;flex-direction:column;transition:border-color 0.15s ease;">
                 <div style="height:66px;width:100%;background-image:${thumbBg};background-size:cover;background-position:${esc(th.bgPosition || 'center')};position:relative;display:flex;align-items:flex-end;justify-content:space-between;padding:8px 12px;">
@@ -1174,7 +1178,7 @@
       dimSlider.addEventListener('input', (e) => {
         const v = parseInt(e.target.value, 10);
         if (dimVal) dimVal.textContent = v + '%';
-        AGY.applyTheme({ dimming: v });
+        AGY.applyTheme({ dimming: v }, { debouncePersist: true });
       });
     }
 
@@ -1184,7 +1188,7 @@
       blurSlider.addEventListener('input', (e) => {
         const v = parseInt(e.target.value, 10);
         if (blurVal) blurVal.textContent = v + 'px';
-        AGY.applyTheme({ glassBlur: v });
+        AGY.applyTheme({ glassBlur: v }, { debouncePersist: true });
       });
     }
 
@@ -1243,7 +1247,10 @@
       autoMatchBtn.addEventListener('click', () => {
         const curSt = AGY.getState();
         const baseTh = THEMES[curSt.themeName] || THEMES[DEFAULT_KEY] || {};
-        const srcUrl = curSt.customWp || baseTh.wallpaper || '';
+        const resolvedBaseWp = baseTh.wallpaper && typeof AGY.resolveThemeAssetUrl === 'function'
+          ? AGY.resolveThemeAssetUrl(baseTh.wallpaper)
+          : (baseTh.wallpaper || '');
+        const srcUrl = curSt.customWp || resolvedBaseWp || '';
         if (!srcUrl) {
           setStatus(t('status.autoMatchNeedWp'), true);
           return;
@@ -1381,7 +1388,7 @@
       avSize.addEventListener('input', (e) => {
         const v = parseInt(e.target.value, 10);
         if (avSizeVal) avSizeVal.textContent = v + 'px';
-        AGY.applyTheme({ avatarSize: v });
+        AGY.applyTheme({ avatarSize: v }, { debouncePersist: true });
       });
     }
 
@@ -1393,7 +1400,7 @@
         if (avRadVal) avRadVal.textContent = v + '%';
         if (userAvPreview) userAvPreview.style.borderRadius = v + '%';
         if (agentAvPreview) agentAvPreview.style.borderRadius = v + '%';
-        AGY.applyTheme({ avatarRadius: v });
+        AGY.applyTheme({ avatarRadius: v }, { debouncePersist: true });
       });
     }
 
@@ -1419,7 +1426,7 @@
         const raw = parseInt(e.target.value, 10);
         const eff = raw <= 12 ? 0 : raw;
         if (fontSizeVal) fontSizeVal.textContent = eff >= 13 ? eff + 'px' : t('app.auto');
-        AGY.applyTheme({ chatFontSize: eff });
+        AGY.applyTheme({ chatFontSize: eff }, { debouncePersist: true });
       });
     }
 
@@ -1430,7 +1437,7 @@
         const raw = parseInt(e.target.value, 10);
         const eff = raw <= 5 ? 0 : raw;
         if (bubRadVal) bubRadVal.textContent = eff >= 6 ? eff + 'px' : t('app.auto');
-        AGY.applyTheme({ bubbleRadius: eff });
+        AGY.applyTheme({ bubbleRadius: eff }, { debouncePersist: true });
       });
     }
 
@@ -1677,7 +1684,7 @@
       sizeSlider.addEventListener('input', (e) => {
         const v = parseInt(e.target.value, 10);
         if (sizeVal) sizeVal.textContent = v + 'px';
-        AGY.applyTheme({ companionSize: v });
+        AGY.applyTheme({ companionSize: v }, { debouncePersist: true });
       });
     }
 
@@ -1716,6 +1723,10 @@
       });
     }
 
+    const isManagedMedia = (v) => Boolean(
+      v && typeof v === 'string' && !v.startsWith('data:') && !v.startsWith('http://') && !v.startsWith('https://')
+    );
+
     body.querySelectorAll('.agy-sprite-upload').forEach((input) => {
       input.addEventListener('change', async (e) => {
         const slot = input.dataset.slot;
@@ -1723,10 +1734,14 @@
         if (!file || !slot) return;
         const slotLabel = t(`comp.slot.${slot}`);
         const curCustom = { ...(AGY.getState().companionCustom || { idle: '', working: '', done: '' }) };
+        const prevSlot = curCustom[slot];
         const hasApi = Boolean(window.__AGY_MEDIA_API__ && window.__AGY_MEDIA_API__.baseUrl);
         if (hasApi) {
           try {
             const res = await AGY.uploadMediaFile(file, 'pet_' + slot);
+            if (isManagedMedia(prevSlot) && prevSlot !== res.filename) {
+              AGY.deleteMediaFile(prevSlot).catch(() => {});
+            }
             curCustom[slot] = res.filename;
             AGY.applyTheme({ companionCustom: curCustom, companionPreset: 'custom' });
             setStatus(t('status.spriteUploaded', { slot: slotLabel, name: res.filename }), false);
@@ -1739,6 +1754,9 @@
         if (isAnimated) {
           const reader = new FileReader();
           reader.onload = () => {
+            if (isManagedMedia(prevSlot)) {
+              AGY.deleteMediaFile(prevSlot).catch(() => {});
+            }
             curCustom[slot] = String(reader.result || '');
             AGY.applyTheme({ companionCustom: curCustom, companionPreset: 'custom' });
             setStatus(t('status.spriteAnimatedLoaded', { slot: slotLabel }), false);
@@ -1746,6 +1764,9 @@
           reader.readAsDataURL(file);
         } else {
           AGY.compressAvatarFile(file, (dataUrl) => {
+            if (isManagedMedia(prevSlot)) {
+              AGY.deleteMediaFile(prevSlot).catch(() => {});
+            }
             curCustom[slot] = dataUrl;
             AGY.applyTheme({ companionCustom: curCustom, companionPreset: 'custom' });
             setStatus(t('status.spriteLoaded', { slot: slotLabel }), false);

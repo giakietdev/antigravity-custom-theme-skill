@@ -3,6 +3,16 @@
 
   const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
 
+  function parseRgbChannel(token) {
+    const t = String(token || '').trim();
+    if (!t) return NaN;
+    if (t.endsWith('%')) {
+      const pct = parseFloat(t.slice(0, -1));
+      return Number.isFinite(pct) ? (pct / 100) * 255 : NaN;
+    }
+    return parseFloat(t);
+  }
+
   function toRgbTuple(color) {
     if (Array.isArray(color) && color.length >= 3) {
       return [
@@ -12,12 +22,32 @@
       ];
     }
     if (typeof color === 'string') {
-      const hex = color.trim().replace(/^#/, '');
+      const trimmed = color.trim();
+      const hex = trimmed.replace(/^#/, '');
       if (/^[0-9a-fA-F]{6}$/.test(hex)) {
         return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
       }
       if (/^[0-9a-fA-F]{3}$/.test(hex)) {
         return [parseInt(hex[0] + hex[0], 16), parseInt(hex[1] + hex[1], 16), parseInt(hex[2] + hex[2], 16)];
+      }
+      const rgbMatch = /^rgba?\(\s*([^)]+)\s*\)$/i.exec(trimmed);
+      if (rgbMatch) {
+        const body = rgbMatch[1].split('/')[0].trim();
+        const parts = body.includes(',')
+          ? body.split(',').map((p) => p.trim())
+          : body.split(/\s+/).filter(Boolean);
+        if (parts.length >= 3) {
+          const r = parseRgbChannel(parts[0]);
+          const g = parseRgbChannel(parts[1]);
+          const b = parseRgbChannel(parts[2]);
+          if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+            return [
+              clamp(Math.round(r), 0, 255),
+              clamp(Math.round(g), 0, 255),
+              clamp(Math.round(b), 0, 255)
+            ];
+          }
+        }
       }
     }
     return [0, 0, 0];
@@ -317,5 +347,5 @@
     img.src = imageUrl;
   }
 
-  AGY.mod.palette = { contrastRatio, buildPaletteFromSamples, extractFromImage };
+  AGY.mod.palette = { toRgbTuple, contrastRatio, buildPaletteFromSamples, extractFromImage };
 })();
