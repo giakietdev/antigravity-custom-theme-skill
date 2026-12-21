@@ -1127,23 +1127,24 @@
       ` : ''}
     `;
 
-    const sidebarEnhanceCss = (mainTheme.sidebarEnhanceText || isLight) ? `
-      .agy-shell .bg-sidebar a,
-      .agy-shell .bg-sidebar span,
-      .agy-shell .bg-sidebar button {
-        color: ${isLight ? uiInk : 'inherit'};
-        text-shadow: ${isLight ? 'none' : '0 1px 3px rgba(0, 0, 0, 0.88)'};
+    const sidebarEnhanceCss = `
+      .agy-shell .bg-sidebar :is(a, span, button) {
+        color: ${uiInk} !important;
+        text-shadow: ${!isLight && mainTheme.sidebarEnhanceText ? '0 1px 3px rgba(0, 0, 0, 0.88)' : 'none'};
       }
       .agy-shell .bg-sidebar .text-muted-foreground,
       .agy-shell .bg-sidebar .text-secondary-foreground {
         color: ${uiMutedInk} !important;
       }
-    ` : '';
+    `;
 
     const aiCardCss = mainTheme.aiCardBg ? `
+      .agy-shell [data-main-content-body="true"] {
+        color: ${uiInk} !important;
+      }
       .agy-shell [data-testid="agent-response"] {
         background: ${mainTheme.aiCardBg} !important;
-        ${isLight ? `color: ${uiInk} !important;` : ''}
+        color: ${uiInk} !important;
         backdrop-filter: none !important;
         border: 1px solid ${mainTheme.aiCardBorder || (isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.1)')} !important;
         border-radius: 14px !important;
@@ -1243,17 +1244,19 @@
       .agy-shell [data-testid="agent-response"] :is(td, th) .inline-pill-wrap {
         min-width: 0 !important;
       }
-      ${isLight ? `
-      .agy-shell [data-main-content-body="true"],
       .agy-shell [data-testid="agent-response"] :is(p, li, span, code, h1, h2, h3, h4, strong, td, th) {
         color: ${uiInk};
       }
-      ` : ''}
       .agy-shell [data-main-content-body="true"] h1,
       .agy-shell [data-main-content-body="true"] h2 {
         text-shadow: ${isLight ? 'none' : '0 2px 10px rgba(0, 0, 0, 0.85)'};
       }
-    ` : '';
+    ` : `
+      .agy-shell [data-main-content-body="true"],
+      .agy-shell [data-testid="agent-response"] {
+        color: ${uiInk} !important;
+      }
+    `;
 
     const useUnifiedGlass = Boolean(!isFollowHost && st.wpEnabled && wpUrl && mainTheme.unifiedGlass);
     if (useUnifiedGlass && typeof syncShellMetrics === 'function') {
@@ -1288,7 +1291,7 @@
       ` : ''}
       body:not([data-has-browser-hole="true"]) .agy-shell [data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))) {
         background: ${mainTheme.aiCardBg || `rgba(${overlayRgb}, 0.72)`} !important;
-        ${isLight ? `color: ${uiInk} !important;` : ''}
+        color: ${uiInk} !important;
         backdrop-filter: none !important;
         border-left: 1px solid ${mainTheme.aiCardBorder || (isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.14)')} !important;
         box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04) !important;
@@ -1299,21 +1302,28 @@
         border-radius: 10px !important;
       }
       .agy-shell [data-side-panel-body="true"] :is(h1, h2, h3, h4) {
-        ${isLight ? `color: ${uiInk} !important;` : ''}
+        color: ${uiInk} !important;
         text-shadow: ${isLight ? 'none' : '0 1px 6px rgba(0, 0, 0, 0.85)'};
       }
     ` : '';
 
-    const headerCss = mainTheme.headerBg ? `
-      ${useUnifiedGlass ? `
+    const presetShellStackCss = `
       .agy-shell {
         position: relative !important;
       }
+      .agy-shell > .agy-inset-shell {
+        position: relative !important;
+        z-index: 3 !important;
+      }
+    `;
+
+    const headerCss = mainTheme.headerBg ? `
+      ${useUnifiedGlass ? `
       .agy-shell > div:first-of-type {
         position: relative !important;
         z-index: 3 !important;
       }
-      .agy-shell > div:not(:first-of-type) {
+      .agy-shell > div:not(:first-of-type):not(#agy-fx-aurora) {
         position: relative !important;
         z-index: 2 !important;
       }
@@ -1444,14 +1454,10 @@
     const fallbackAccentRgb = typeof palMod.rgbStr === 'function' ? palMod.rgbStr(mainTheme.primary || '#38bdf8') : '56, 189, 248';
     const fallbackSecRgb = typeof palMod.rgbStr === 'function' ? palMod.rgbStr(mainTheme.secondary || mainTheme.primary || '#818cf8') : '129, 140, 248';
     const horizonGlowCss = st.horizonGlow ? `
-      [data-testid="conversation-view"] > :has(.surface-composer),
-      .agy-home {
+      [data-testid="conversation-view"] > :has(.surface-composer):not(.absolute):not(.fixed),
+      .agy-home:not(.absolute):not(.fixed) {
         position: relative;
-      }
-      [data-testid="conversation-view"] > :has(.surface-composer) > *,
-      .agy-home > * {
-        position: relative;
-        z-index: 1;
+        isolation: isolate;
       }
       [data-testid="conversation-view"] > :has(.surface-composer)::before,
       .agy-home::before {
@@ -1461,7 +1467,7 @@
         right: 0;
         bottom: 0;
         height: 180px;
-        z-index: 0;
+        z-index: -1;
         pointer-events: none;
         background: radial-gradient(ellipse 68% 72% at 50% 100%, rgba(var(--agy-accent-rgb, ${fallbackAccentRgb}), ${horizonAlphaA}) 0%, rgba(var(--agy-accent-secondary-rgb, ${fallbackSecRgb}), ${horizonAlphaB}) 45%, transparent 76%);
       }
@@ -1471,13 +1477,32 @@
       const hasHostFxBackdrop = Boolean((st.wpEnabled && st.customVideo) || st.ambientFx === 'aurora');
       const veilPct = Math.round(Math.min(92, Math.max(48, 52 + (st.dimming / 100) * 36)));
       const hostFxVeilCss = hasHostFxBackdrop ? `
+        .agy-shell {
+          position: relative !important;
+        }
+        .agy-shell > .agy-inset-shell {
+          position: relative !important;
+          z-index: 3 !important;
+          background: transparent !important;
+          background-color: transparent !important;
+        }
+        body:not([data-has-browser-hole="true"]) .agy-shell .agy-sheet:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))),
+        body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] .agy-sheet:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))) {
+          background: transparent !important;
+          background-color: transparent !important;
+          background-image: none !important;
+        }
         body:not([data-has-browser-hole="true"]) .agy-shell [data-main-content-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))),
-        body:not([data-has-browser-hole="true"]) .agy-shell [data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))) {
+        body:not([data-has-browser-hole="true"]) .agy-shell [data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))),
+        body:not([data-has-browser-hole="true"]) .agy-shell .bg-sidebar:not(.surface-opaque):not([data-has-browser-hole="true"]),
+        body:not([data-has-browser-hole="true"]) .agy-shell [data-main-content-header="true"]:not([data-has-browser-hole="true"]) {
           background: color-mix(in srgb, var(--background) ${veilPct}%, transparent) !important;
           background-image: none !important;
         }
         body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-main-content-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))),
-        body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))) {
+        body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))),
+        body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] .bg-sidebar:not(.surface-opaque):not([data-has-browser-hole="true"]),
+        body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-main-content-header="true"]:not([data-has-browser-hole="true"]) {
           background: color-mix(in srgb, var(--background) ${veilPct}%, transparent) !important;
           background-image: none !important;
         }
@@ -1516,6 +1541,7 @@
     } else {
       styleEl.textContent = `
       ${wpCss}
+      ${presetShellStackCss}
       ${sidebarOuterCss}
       .agy-shell .bg-sidebar:not(.surface-opaque) .bg-sidebar:not(.surface-opaque),
       .agy-shell [data-sidebar="true"] .bg-sidebar:not(.surface-opaque),
@@ -1602,9 +1628,14 @@
 
       .surface-composer-card {
         background: ${inputCardBg} !important;
+        color: ${uiInk} !important;
         backdrop-filter: none !important;
         border-radius: 14.5px !important;
         border: ${bubbleTheme.innerBorder || '1px solid rgba(255, 255, 255, 0.07)'} !important;
+      }
+      .surface-composer-card :is(textarea, input, [contenteditable="true"]) {
+        color: ${uiInk} !important;
+        caret-color: ${mainTheme.primary || uiInk} !important;
       }
 
       .surface-composer [data-testid="project-selector-trigger"],
@@ -1656,6 +1687,19 @@
       }
       .surface-composer .agy-composer-footer :is(button, [role="button"]):not([data-testid="input-send-button"]):not([data-testid="input-cancel-button"]):not([data-testid="voice-start-button"]):not([data-testid="voice-live-pill"] *) * {
         color: ${uiInk} !important;
+      }
+      .surface-composer .agy-composer-footer [data-testid="voice-live-pill"] {
+        background: ${isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(255, 255, 255, 0.10)'} !important;
+        color: ${uiInk} !important;
+        border: 1px solid ${pillBorder} !important;
+      }
+      .surface-composer .agy-composer-footer [data-testid="voice-live-pill"] :is(span, svg, button) {
+        color: ${uiInk} !important;
+      }
+      .surface-composer .agy-composer-footer [data-testid="input-cancel-button"] {
+        background: ${isLight ? 'rgba(220, 38, 38, 0.12)' : 'rgba(239, 68, 68, 0.20)'} !important;
+        color: ${isLight ? '#991b1b' : '#fecaca'} !important;
+        border: 1px solid ${isLight ? 'rgba(220, 38, 38, 0.34)' : 'rgba(248, 113, 113, 0.42)'} !important;
       }
       .surface-composer > :not(.surface-composer-card) [data-testid="input-box-bottom-toolbar"] .ml-auto > * {
         background: ${pillBg} !important;

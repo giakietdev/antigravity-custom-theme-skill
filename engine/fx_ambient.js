@@ -57,8 +57,8 @@
     const sRgb = hexToRgbCss(themeColors.secondary, '56, 189, 248');
     const op = themeColors.isLight ? '0.26' : '0.34';
     el.textContent = `
-      #${VIDEO_ID} { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:0; pointer-events:none; clip-path:var(--agy-hole-clip, none); }
-      #${AURORA_ID} { position:absolute; inset:0; z-index:1; pointer-events:none; overflow:hidden; clip-path:var(--agy-hole-clip, none); }
+      #${VIDEO_ID} { position:absolute !important; inset:0 !important; width:100%; height:100%; object-fit:cover; z-index:0; pointer-events:none; background:transparent !important; clip-path:var(--agy-hole-clip, none); }
+      #${AURORA_ID} { position:absolute !important; inset:0 !important; z-index:1; pointer-events:none; overflow:hidden; background:transparent !important; clip-path:var(--agy-hole-clip, none); }
       #${AURORA_ID} .agy-aurora-band { position:absolute; width:120%; height:68%; left:-10%; opacity:${op}; will-change:transform, opacity; }
       #${AURORA_ID} .agy-aurora-a { top:-18%; background:radial-gradient(ellipse 65% 55% at 32% 45%, rgba(${pRgb}, 0.52) 0%, rgba(${sRgb}, 0.18) 45%, transparent 74%); }
       #${AURORA_ID} .agy-aurora-b { bottom:-22%; background:radial-gradient(ellipse 68% 54% at 68% 55%, rgba(${sRgb}, 0.50) 0%, rgba(${pRgb}, 0.14) 48%, transparent 74%); }
@@ -69,7 +69,7 @@
       }
       @keyframes agyAuroraDriftA { 0%{transform:translate3d(-4%,-2%,0) scale(1);opacity:${op};} 100%{transform:translate3d(5%,6%,0) scale(1.08);opacity:0.44;} }
       @keyframes agyAuroraDriftB { 0%{transform:translate3d(4%,2%,0) scale(1.04);opacity:0.24;} 100%{transform:translate3d(-6%,-5%,0) scale(0.96);opacity:0.42;} }
-      #${CANVAS_ID} { position:absolute; inset:0; width:100%; height:100%; z-index:15; pointer-events:none; clip-path:var(--agy-hole-clip, none); }
+      #${CANVAS_ID} { position:absolute !important; inset:0 !important; width:100%; height:100%; z-index:15; pointer-events:none; background:transparent !important; clip-path:var(--agy-hole-clip, none); }
       #${PAUSE_BTN_ID} { position:fixed; right:14px; bottom:14px; z-index:42; display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px; border-radius:999px; border:1px solid ${themeColors.borderColor}; background:${themeColors.modalBg}; color:${themeColors.uiTextColor}; font-size:11px; font-weight:500; line-height:1; cursor:pointer; opacity:0.76; transition:opacity 0.16s ease; }
       #${PAUSE_BTN_ID}:hover, #${PAUSE_BTN_ID}:focus-visible { opacity:1; outline:2px solid ${themeColors.primary}; outline-offset:2px; }
     `;
@@ -311,7 +311,7 @@
     const url = `${api.baseUrl}/media/${encodeURIComponent(st.customVideo)}?t=${encodeURIComponent(api.token)}`;
     if (!video) {
       video = document.createElement('video');
-      video.id = VIDEO_ID; video.muted = true; video.loop = true; video.playsInline = true; video.preload = 'auto';
+      video.id = VIDEO_ID; video.className = 'absolute'; video.muted = true; video.loop = true; video.playsInline = true; video.preload = 'auto';
       video.setAttribute('playsinline', ''); video.setAttribute('muted', '');
       video.addEventListener('error', () => {
         activeVideoName = ''; activeVideoUrl = '';
@@ -361,10 +361,12 @@
     if (mode === 'aurora') {
       if (!aurora) {
         aurora = document.createElement('div');
-        aurora.id = AURORA_ID; aurora.setAttribute('aria-hidden', 'true');
+        aurora.id = AURORA_ID; aurora.className = 'absolute'; aurora.setAttribute('aria-hidden', 'true');
         const bA = document.createElement('span'); bA.className = 'agy-aurora-band agy-aurora-a';
         const bB = document.createElement('span'); bB.className = 'agy-aurora-band agy-aurora-b';
         aurora.appendChild(bA); aurora.appendChild(bB);
+      } else if (aurora.className !== 'absolute') {
+        aurora.className = 'absolute';
       }
       if (aurora.parentNode !== host) host.appendChild(aurora);
     } else if (aurora) { aurora.remove(); }
@@ -374,7 +376,9 @@
     if (needCanvas) {
       if (!canvas) {
         canvas = document.createElement('canvas');
-        canvas.id = CANVAS_ID; canvas.setAttribute('aria-hidden', 'true');
+        canvas.id = CANVAS_ID; canvas.className = 'absolute'; canvas.setAttribute('aria-hidden', 'true');
+      } else if (canvas.className !== 'absolute') {
+        canvas.className = 'absolute';
       }
       if (canvas.parentNode !== host) host.appendChild(canvas);
       if (!ro && typeof ResizeObserver !== 'undefined') { ro = new ResizeObserver(resizeCanvas); ro.observe(host); }
