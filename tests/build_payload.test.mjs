@@ -47,6 +47,9 @@ describe('Payload Builder (scripts/build_payload.mjs)', () => {
             const code = fs.readFileSync(outPath, 'utf8');
             assert.ok(code.includes('theme-asset://wlop_cosmic_2k.webp'));
             assert.ok(!code.includes('data:image/webp;base64,'));
+            assert.ok(code.includes('AGY.mod.hostBridge'), '9-module build must include host_bridge.js');
+            assert.ok(code.includes('AGY.mod.pixelCompanions'), '9-module build must include pixel_companions.js');
+            assert.ok(code.includes('AGY.COMPANION_PACKS'), '9-module build must define AGY.COMPANION_PACKS SSOT');
             assert.ok(res.sizeKb < 400, `Expected payload < 400 KB, got ${res.sizeKb.toFixed(1)} KB`);
 
             execFileSync(process.execPath, ['--check', outPath], { stdio: 'pipe' });

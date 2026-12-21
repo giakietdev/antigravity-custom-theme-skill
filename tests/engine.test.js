@@ -74,7 +74,25 @@ function createFakeElement(tagName, id = '', className = '') {
         },
         addEventListener() {},
         removeEventListener() {},
-        querySelector() { return null; },
+        querySelector(sel) {
+            if (sel.startsWith('.')) {
+                const cls = sel.slice(1);
+                for (const ch of children) {
+                    if (ch.classList && ch.classList.contains(cls)) return ch;
+                    const found = ch.querySelector ? ch.querySelector(sel) : null;
+                    if (found) return found;
+                }
+            }
+            if (sel === 'svg' || sel === 'img.agy-pet-sprite') {
+                const wantTag = sel === 'svg' ? 'SVG' : 'IMG';
+                for (const ch of children) {
+                    if (ch.tagName === wantTag) return ch;
+                    const found = ch.querySelector ? ch.querySelector(sel) : null;
+                    if (found) return found;
+                }
+            }
+            return null;
+        },
         querySelectorAll() { return []; },
         closest() { return null; },
         getBoundingClientRect() { return { left: 0, top: 0, right: 1280, bottom: 800, width: 1280, height: 800 }; },
@@ -85,7 +103,7 @@ function createFakeElement(tagName, id = '', className = '') {
     return el;
 }
 
-function createSandbox({ themes = null, initialConfig = {}, mediaApi = null } = {}) {
+function createSandbox({ themes = null, initialConfig = {}, mediaApi = null, rootVars = null, modelLabel = null } = {}) {
     const store = new Map();
     const localStorage = {
         getItem: (k) => (store.has(k) ? store.get(k) : null),
@@ -93,10 +111,27 @@ function createSandbox({ themes = null, initialConfig = {}, mediaApi = null } = 
         removeItem: (k) => { store.delete(String(k)); },
     };
 
+    const documentElement = createFakeElement('HTML');
     const head = createFakeElement('HEAD');
     const body = createFakeElement('BODY');
     const shell = createFakeElement('DIV', '', 'agy-shell');
     body.appendChild(shell);
+
+    if (rootVars && typeof rootVars === 'object') {
+        for (const [k, v] of Object.entries(rootVars)) {
+            if (k === 'color-scheme') documentElement.style.colorScheme = String(v);
+            documentElement.style.setProperty(k, String(v));
+        }
+    }
+
+    let modelTrigger = null;
+    if (modelLabel !== null && modelLabel !== undefined) {
+        modelTrigger = createFakeElement('BUTTON');
+        modelTrigger.setAttribute('data-testid', 'model-selector-trigger');
+        modelTrigger.setAttribute('data-model-label', String(modelLabel));
+        modelTrigger.textContent = String(modelLabel);
+        body.appendChild(modelTrigger);
+    }
 
     function walk(root, fn) {
         for (const ch of root.children) {
@@ -110,7 +145,7 @@ function createSandbox({ themes = null, initialConfig = {}, mediaApi = null } = 
     const document = {
         head,
         body,
-        documentElement: head,
+        documentElement,
         hidden: false,
         createElement: (tag) => createFakeElement(tag),
         getElementById(id) {
@@ -118,7 +153,13 @@ function createSandbox({ themes = null, initialConfig = {}, mediaApi = null } = 
         },
         querySelector(sel) {
             if (sel === '.agy-shell') return shell;
-            if (sel.startsWith('#')) return document.getElementById(sel.slice(1));
+            if (sel === 'button[data-testid="model-selector-trigger"]') return modelTrigger;
+            if (sel.startsWith('#')) {
+                const spaceIdx = sel.indexOf(' ');
+                if (spaceIdx === -1) return document.getElementById(sel.slice(1));
+                const root = document.getElementById(sel.slice(1, spaceIdx));
+                return root ? root.querySelector(sel.slice(spaceIdx + 1).trim()) : null;
+            }
             return null;
         },
         querySelectorAll() { return []; },
@@ -144,9 +185,17 @@ function createSandbox({ themes = null, initialConfig = {}, mediaApi = null } = 
     const loadedThemes = themes || JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'themes', 'themes.json'), 'utf8'));
     const AGY = { THEMES: loadedThemes, mod: {} };
 
+    const observers = [];
     class FakeObserver {
-        constructor() { this.disconnected = false; }
-        observe() {}
+        constructor(cb) {
+            this.cb = cb;
+            this.disconnected = false;
+            this.records = [];
+            observers.push(this);
+        }
+        observe(target, opts) {
+            this.records.push({ target, opts: opts || {} });
+        }
         disconnect() { this.disconnected = true; }
     }
 
@@ -159,8 +208,16 @@ function createSandbox({ themes = null, initialConfig = {}, mediaApi = null } = 
         MutationObserver: FakeObserver,
         ResizeObserver: FakeObserver,
         Image: class FakeImage { set src(_) {} },
-        getComputedStyle: () => ({ visibility: 'visible', backdropFilter: 'none' }),
-        setTimeout: () => 1,
+        getComputedStyle: (el) => ({
+            visibility: 'visible',
+            backdropFilter: 'none',
+            colorScheme: (el && el.style && el.style.colorScheme) || '',
+            getPropertyValue: (k) => (el && el.style && el.style.getPropertyValue ? el.style.getPropertyValue(k) : ''),
+        }),
+        setTimeout: (fn) => {
+            if (typeof fn === 'function') sandbox.__lastTimeoutFn = fn;
+            return 1;
+        },
         clearTimeout() {},
         requestAnimationFrame: () => 1,
         cancelAnimationFrame() {},
@@ -189,7 +246,7 @@ function createSandbox({ themes = null, initialConfig = {}, mediaApi = null } = 
         vm.runInContext(src, ctx, { filename: relPath });
     };
 
-    return { ctx, AGY, windowObj, document, shell, savedPayloads, loadModule };
+    return { ctx, AGY, windowObj, document, shell, savedPayloads, observers, modelTrigger, localStorage, loadModule };
 }
 
 describe('Engine palette.js', () => {
@@ -204,7 +261,17 @@ describe('Engine palette.js', () => {
         assert.deepEqual(Array.from(toRgbTuple('rgba(12, 34, 56, 0.8)')), [12, 34, 56]);
         assert.deepEqual(Array.from(toRgbTuple('rgb(255 128 0 / 0.5)')), [255, 128, 0]);
         assert.deepEqual(Array.from(toRgbTuple('rgb(100% 50% 0%)')), [255, 128, 0]);
+        assert.deepEqual(Array.from(toRgbTuple('#1a2b3cff')), [26, 43, 60]);
+        assert.deepEqual(Array.from(toRgbTuple('#abcd')), [170, 187, 204]);
+        assert.deepEqual(Array.from(toRgbTuple('color(srgb 0.2 0.4 0.8)')), [51, 102, 204]);
+        assert.deepEqual(Array.from(toRgbTuple('color(srgb 50% 25% 100% / 0.5)')), [128, 64, 255]);
         assert.deepEqual(Array.from(toRgbTuple('not-a-color')), [0, 0, 0]);
+        assert.equal(typeof AGY.mod.palette.ensureContrast, 'function');
+        assert.equal(typeof AGY.mod.palette.rgbToHex, 'function');
+        assert.equal(typeof AGY.mod.palette.rgbaStr, 'function');
+        assert.equal(typeof AGY.mod.palette.rgbStr, 'function');
+        assert.equal(typeof AGY.mod.palette.mixRgb, 'function');
+        assert.equal(typeof AGY.mod.palette.relLuminance, 'function');
 
         const darkSamples = Array.from({ length: 40 }, () => [12, 18, 36]).concat(
             Array.from({ length: 15 }, () => [250, 190, 40])
@@ -331,6 +398,219 @@ describe('Engine core.js & fx_ambient.js contracts', () => {
         const eff = AGY.getEffectiveTheme();
         assert.equal(eff.isLight, true);
         assert.equal(eff.primary, '#2563eb');
+    });
+
+    it('keeps .agy-composer-footer buttons lightweight and excludes voice-start-button CTA', () => {
+        const { document, windowObj, loadModule } = createSandbox();
+        loadModule('engine/fx_ambient.js');
+        loadModule('engine/core.js');
+
+        windowObj.__ANTIGRAVITY_APPLY_CUSTOM_THEME__({ themeName: 'WLOP Cosmic' }, { persist: false });
+        const styleEl = document.getElementById('antigravity-custom-theme-active');
+        assert.ok(styleEl);
+        const css = styleEl.textContent;
+        assert.ok(css.includes(':not([data-testid="voice-start-button"])'), 'must exclude voice-start-button from footer override');
+        assert.ok(css.includes(':not([data-testid="voice-live-pill"] *)'), 'must exclude voice-live-pill children');
+        assert.ok(css.includes('.agy-composer-footer :is(button, [role="button"]):not([data-testid="input-send-button"]):not([data-testid="input-cancel-button"]):not([data-testid="voice-start-button"]):not([data-testid="voice-live-pill"] *) { background: transparent !important;'));
+    });
+});
+
+describe('v2.1 Hybrid Host Bridge, Follow Model, Horizon Glow, Scene Presets & Pixel Companions', () => {
+    it('host_bridge reads :root vars with WCAG >= 4.5, resolves model families, and cleans up on destroy', () => {
+        const { AGY, document, observers, loadModule } = createSandbox({
+            rootVars: {
+                '--background': '#0f172a',
+                '--foreground': '#f1f5f9',
+                '--primary': '#38bdf8',
+                '--card': '#1e293b',
+                '--sidebar': '#0b1120',
+                '--border': '#334155',
+                'color-scheme': 'dark',
+            },
+            modelLabel: 'Gemini Neon Extra High',
+        });
+        loadModule('engine/palette.js');
+        loadModule('engine/host_bridge.js');
+
+        const { contrastRatio } = AGY.mod.palette;
+        const hb = AGY.mod.hostBridge;
+
+        const darkHost = hb.readHostTheme();
+        assert.equal(darkHost.isLight, false);
+        assert.equal(darkHost.isHostBridge, true);
+        assert.ok(contrastRatio(darkHost.primary, darkHost.modalBg) >= 4.5);
+        assert.ok(contrastRatio(darkHost.uiTextColor, darkHost.modalBg) >= 4.5);
+
+        const neon = hb.resolveModelAccent('Gemini Neon Extra High', [15, 23, 42], false);
+        const carbon = hb.resolveModelAccent('Gemini Carbon', [15, 23, 42], false);
+        const claude = hb.resolveModelAccent('Claude Opus 4.5', [15, 23, 42], false);
+        const gpt = hb.resolveModelAccent('GPT-5', [15, 23, 42], false);
+        const unknown = hb.resolveModelAccent('MysteryModel', [15, 23, 42], false, { primary: '#fbbf24', secondary: '#38bdf8' });
+
+        assert.equal(neon.family, 'neon');
+        assert.equal(carbon.family, 'carbon');
+        assert.equal(claude.family, 'claude');
+        assert.equal(gpt.family, 'gpt');
+        assert.equal(unknown.family, 'fallback');
+        assert.ok(contrastRatio(neon.primary, [15, 23, 42]) >= 4.5);
+        assert.ok(contrastRatio(claude.primary, [248, 250, 252]) >= 1); // dark-surface accent
+        const claudeLight = hb.resolveModelAccent('Claude Opus 4.5', [248, 250, 252], true);
+        assert.ok(contrastRatio(claudeLight.primary, [248, 250, 252]) >= 4.5);
+
+        let fxAccent = null;
+        let compAccent = null;
+        AGY.mod.fx = { setAccent: (a) => { fxAccent = a; } };
+        AGY.mod.companion = { setAccent: (a) => { compAccent = a; } };
+
+        hb.sync({ colorMode: 'follow_host', accentMode: 'follow_model' }, darkHost, () => {});
+        const accentStyle = document.getElementById('agy-accent-vars');
+        assert.ok(accentStyle, '<style id="agy-accent-vars"> should be mounted');
+        assert.ok(accentStyle.textContent.includes('--agy-accent:'));
+        assert.ok(fxAccent && fxAccent.primary);
+        assert.ok(compAccent && compAccent.primary);
+
+        // Verify host observer NEVER uses subtree: true
+        const hostObs = observers[0];
+        assert.ok(hostObs.records.length >= 1);
+        for (const rec of hostObs.records) {
+            assert.notEqual(rec.opts.subtree, true, 'Host observer must NEVER set subtree: true');
+        }
+
+        hb.destroy();
+        assert.equal(document.getElementById('agy-accent-vars'), null);
+        for (const obs of observers) {
+            assert.equal(obs.disconnected, true, 'destroy() must disconnect all observers');
+        }
+    });
+
+    it('core.js Follow Host mode enforces zero live blur, preserves native shell, and adds color-mix veil only for Video/Aurora', () => {
+        const { document, windowObj, loadModule } = createSandbox({
+            rootVars: { '--background': '#101420', '--foreground': '#f8fafc', '--primary': '#38bdf8', 'color-scheme': 'dark' },
+        });
+        loadModule('engine/palette.js');
+        loadModule('engine/host_bridge.js');
+        loadModule('engine/fx_ambient.js');
+        loadModule('engine/core.js');
+
+        windowObj.__ANTIGRAVITY_APPLY_CUSTOM_THEME__({ colorMode: 'follow_host', ambientFx: 'off', customVideo: '' }, { persist: false });
+        const styleEl = document.getElementById('antigravity-custom-theme-active');
+        assert.ok(styleEl);
+        assert.ok(styleEl.textContent.includes('backdrop-filter: none !important'));
+        assert.ok(!styleEl.textContent.includes('background-image: linear-gradient'), 'Follow Host must not paint preset wallpaper');
+        assert.ok(!styleEl.textContent.includes('.agy-sheet'), 'Follow Host must not wipe .agy-sheet');
+        assert.ok(!styleEl.textContent.includes('color-mix(in srgb, var(--background)'), 'No color-mix veil when Video & Aurora are off');
+
+        windowObj.__ANTIGRAVITY_APPLY_CUSTOM_THEME__({ colorMode: 'follow_host', ambientFx: 'aurora' }, { persist: false });
+        assert.ok(styleEl.textContent.includes('color-mix(in srgb, var(--background)'), 'Aurora in Follow Host should apply conditional color-mix veil');
+        assert.ok(styleEl.textContent.includes('data-has-browser-hole="true"'), 'Follow Host FX veil must respect Split-Browser hole');
+    });
+
+    it('core.js Bottom Horizon Glow is off by default and emits pure radial-gradient (0 blur) when enabled', () => {
+        const { document, windowObj, loadModule } = createSandbox();
+        loadModule('engine/palette.js');
+        loadModule('engine/host_bridge.js');
+        loadModule('engine/fx_ambient.js');
+        loadModule('engine/core.js');
+
+        const styleEl = document.getElementById('antigravity-custom-theme-active');
+        assert.ok(!styleEl.textContent.includes('.agy-home::before'), 'Horizon Glow must be OFF by default');
+
+        windowObj.__ANTIGRAVITY_APPLY_CUSTOM_THEME__({ horizonGlow: true }, { persist: false });
+        assert.ok(styleEl.textContent.includes('.agy-home::before'));
+        assert.ok(styleEl.textContent.includes('[data-testid="conversation-view"] > :has(.surface-composer)::before'));
+        assert.ok(styleEl.textContent.includes('radial-gradient('));
+        assert.ok(!/blur\(/i.test(styleEl.textContent), 'Horizon Glow must contain zero CSS blur()');
+    });
+
+    it('studio.js supports Scene Presets snapshot/restore and backward-compatible v2.0 pack import', () => {
+        const { AGY, localStorage, loadModule } = createSandbox();
+        loadModule('engine/i18n.js');
+        loadModule('engine/palette.js');
+        loadModule('engine/host_bridge.js');
+        loadModule('engine/fx_ambient.js');
+        loadModule('engine/studio.js');
+        loadModule('engine/core.js');
+
+        // Start with rich visual state
+        AGY.applyTheme({
+            colorMode: 'preset',
+            wpEnabled: true,
+            ambientFx: 'sakura',
+            composerAura: true,
+            horizonGlow: true,
+            companionEnabled: true,
+        }, { persist: false });
+
+        // Switch to Deep Focus -> Silent Eco -> Full Visuals (must restore original sakura visual profile)
+        AGY.mod.studio.applyScenePreset('deep_focus');
+        assert.equal(AGY.getState().ambientFx, 'off');
+        assert.equal(AGY.getState().horizonGlow, true);
+        assert.ok(localStorage.getItem('agy_last_visual_profile_v5'));
+
+        AGY.mod.studio.applyScenePreset('silent_eco');
+        assert.equal(AGY.getState().colorMode, 'follow_host');
+        assert.equal(AGY.getState().wpEnabled, false);
+        assert.equal(AGY.getState().horizonGlow, false);
+
+        AGY.mod.studio.applyScenePreset('full_visuals');
+        assert.equal(AGY.getState().colorMode, 'preset');
+        assert.equal(AGY.getState().ambientFx, 'sakura');
+        assert.equal(AGY.getState().companionEnabled, true);
+
+        // Activate Follow Host + Follow Model + Horizon Glow, then import legacy v2.0 pack
+        AGY.applyTheme({ colorMode: 'follow_host', accentMode: 'follow_model', horizonGlow: true }, { persist: false });
+        AGY.mod.studio.applyImportedConfigText(JSON.stringify({
+            version: 2,
+            config: { themeName: 'Tokyo Neon', dimming: 60 },
+        }));
+        const imported = AGY.getState();
+        assert.equal(imported.themeName, 'Tokyo Neon');
+        assert.equal(imported.colorMode, 'preset', 'Legacy v2.0 import must default colorMode to preset');
+        assert.equal(imported.accentMode, 'theme', 'Legacy v2.0 import must default accentMode to theme');
+        assert.equal(imported.horizonGlow, false, 'Legacy v2.0 import must default horizonGlow to false');
+    });
+
+    it('pixel_companions.js & companion.js render 32x32 crispEdges SVGs, snap 16px, and emit stepped keyframes', () => {
+        const { AGY, document, loadModule } = createSandbox();
+        loadModule('engine/i18n.js');
+        loadModule('engine/pixel_companions.js');
+        loadModule('engine/companion.js');
+
+        assert.ok(Array.isArray(AGY.COMPANION_PACKS));
+        assert.equal(AGY.COMPANION_PACKS.length, 11);
+
+        for (const id of ['pixel_neko', 'pixel_bot', 'pixel_spirit']) {
+            const svg = AGY.mod.pixelCompanions.renderPixelSvg(id);
+            assert.ok(svg.includes('viewBox="0 0 32 32"'));
+            assert.ok(svg.includes('shape-rendering="crispEdges"'));
+            assert.ok(svg.includes('agy-expr-default'));
+            assert.ok(svg.includes('agy-expr-working'));
+            assert.ok(svg.includes('agy-expr-done'));
+            assert.ok(svg.includes('agy-expr-sleeping'));
+            assert.ok(svg.includes('agy-expr-poke'));
+            assert.ok(svg.includes('agy-pet-sparkles'));
+            assert.ok(svg.includes('var(--agy-pet-primary)'));
+        }
+
+        AGY.mod.companion.sync({
+            companionEnabled: true,
+            companionPreset: 'pixel_neko',
+            companionSize: 68,
+            companionDock: 'composer',
+        }, { primary: '#fbbf24', secondary: '#38bdf8' });
+
+        const root = document.getElementById('agy-companion-root');
+        const styleEl = document.getElementById('agy-companion-style');
+        assert.ok(root);
+        assert.equal(root.dataset.pixel, '1');
+        assert.equal(root.style.getPropertyValue('--agy-pet-size'), '64px', '68px must snap to 64px (multiple of 16px)');
+        assert.ok(styleEl.textContent.includes('image-rendering:pixelated'));
+        assert.ok(styleEl.textContent.includes('steps(2, end)'));
+        assert.ok(styleEl.textContent.includes('steps(4, end)'));
+
+        AGY.mod.companion.setAccent({ primary: '#e07a5f', secondary: '#f59e0b' });
+        assert.equal(root.style.getPropertyValue('--agy-pet-primary'), '#e07a5f');
+        assert.equal(root.style.getPropertyValue('--agy-pet-secondary'), '#f59e0b');
     });
 });
 

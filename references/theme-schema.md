@@ -1,4 +1,4 @@
-# `themes/themes.json` Schema, v2.0 Config & Antigravity DOM Reference
+# `themes/themes.json` Schema, v2.1 Config & Antigravity DOM Reference
 
 `themes/themes.json` is a JSON object keyed by display preset name (e.g. `"WLOP Cosmic"`, `"Midnight Obsidian"`, `"Porcelain Daylight"`, `"Tokyo Neon"`, `"Matcha Zen"`). The first entry becomes the default fallback theme when no `theme_config.json` selection is stored.
 
@@ -53,10 +53,13 @@
 
 All v1 keys remain 100% backward compatible (`themeName`, `bubbleName`, `inputStyle`, `dimming`, `wpEnabled`, `customWp`, `userAvatar`, `agentAvatar`, `glassBlur`, `avatarSize`, `avatarRadius`).
 
-v2.0 adds opt-in keys (all safe defaults = OFF / empty):
+v2.0 / v2.1 adds opt-in keys (all safe defaults = OFF / empty / preset):
 
 | Key | Type | Default | Purpose |
 | :--- | :--- | :--- | :--- |
+| `colorMode` | `"preset" \| "follow_host"` | `"preset"` | `"preset"` applies full theme styling; `"follow_host"` reads native Antigravity `/theme` `:root` CSS vars and leaves native wallpapers intact (`localStorage`: `agy_color_mode_v5`) |
+| `accentMode` | `"theme" \| "follow_model"` | `"theme"` | `"follow_model"` maps the active AI model selector (`button[data-testid="model-selector-trigger"]`) to WCAG ≥ 4.5:1 reactive accent vars (`<style id="agy-accent-vars">`, `localStorage`: `agy_accent_mode_v5`) |
+| `horizonGlow` | boolean | `false` | Opt-in pure CSS `radial-gradient` Bottom Horizon Glow (0 `blur()`) on Conversation & Home views (`localStorage`: `agy_horizon_glow_v5`) |
 | `language` | `"en" \| "vi"` | `"en"` | Bilingual Studio, Sidebar, FX & Companion UI language (`localStorage`: `agy_language_v4`; live header `EN \| VI` switcher; CLI `--lang vi` / `AGY_LANG=vi`) |
 | `customPalette` | `object \| null` | `null` | Auto-Match Colors token overrides merged over the active preset |
 | `customVideo` | string | `""` | Filename stored in gitignored `user_media/` served by daemon Range server |
@@ -65,7 +68,7 @@ v2.0 adds opt-in keys (all safe defaults = OFF / empty):
 | `composerAura` | boolean | `false` | Gentle >= 2.6s breathing aura on `.surface-composer[data-agy-working="1"]` |
 | `typingSparks` | boolean | `false` | Pooled (<= 24) subtle keypress sparks inside `.surface-composer` |
 | `companionEnabled` | boolean | `false` | Enables reactive Agent Companion (`false` = 0 DOM nodes, 0 timers) |
-| `companionPreset` | string | `"astro_cat"` | Illustrated Anime 2D packs (`"lumina_chibi"`, `"kitsune_miko"`, `"astral_neko"`), Cel-Shaded Chibi SVGs (`"astro_cat"`, `"cyber_fox"`, `"cosmic_wisp"`), `"builder"` (Cel-Shaded Chibi SVG Builder), or `"custom"` |
+| `companionPreset` | string | `"astro_cat"` | Illustrated Anime 2D packs (`"lumina_chibi"`, `"kitsune_miko"`, `"astral_neko"`), `32×32` Pixel-Art packs (`"pixel_neko"`, `"pixel_bot"`, `"pixel_spirit"`), Cel-Shaded Chibi SVGs (`"astro_cat"`, `"cyber_fox"`, `"cosmic_wisp"`), `"builder"` (Cel-Shaded Chibi SVG Builder), or `"custom"` |
 | `companionChar` | `object` | `{ name: "Mochi", body: "cat", ... }` | Parametric Cel-Shaded Chibi SVG Builder config (`128x128` viewBox with state-driven expressions, `localStorage`: `agy_companion_char_v4`, exportable in `.agytheme.json`); see schema below |
 | `companionDock` | string | `"composer"` | `"composer"` (anchored above composer) or `"corner"` (draggable fixed) |
 | `companionSize` | number | `68` | Companion width/height in px (`44`–`128`) |
@@ -96,15 +99,17 @@ Used when `companionPreset` is `"builder"`. Renders a `128x128` Cel-Shaded Chibi
 
 ## Multi-Module Bundling (`scripts/build_payload.mjs` & `scripts/build_payload.py`)
 
-Both builders emit an identical single-IIFE `dist/theme_payload.js` wrapping 7 modules in exact order:
+Both builders emit an identical single-IIFE `dist/theme_payload.js` wrapping 9 modules in exact order:
 1. `const THEMES = <compact JSON>;` and `const AGY = { THEMES, mod: {} };`
 2. `engine/i18n.js` -> `AGY.mod.i18n` (+ `AGY.t`, `AGY.getLang`, `AGY.setLang`)
 3. `engine/palette.js` -> `AGY.mod.palette`
-4. `engine/char_builder.js` -> `AGY.mod.charBuilder`
-5. `engine/fx_ambient.js` -> `AGY.mod.fx`
-6. `engine/companion.js` -> `AGY.mod.companion`
-7. `engine/studio.js` -> `AGY.mod.studio`
-8. `engine/core.js` -> orchestrator & boot lifecycle
+4. `engine/host_bridge.js` -> `AGY.mod.hostBridge`
+5. `engine/char_builder.js` -> `AGY.mod.charBuilder`
+6. `engine/fx_ambient.js` -> `AGY.mod.fx`
+7. `engine/pixel_companions.js` -> `AGY.COMPANION_PACKS` + `AGY.mod.pixelCompanions`
+8. `engine/companion.js` -> `AGY.mod.companion`
+9. `engine/studio.js` -> `AGY.mod.studio`
+10. `engine/core.js` -> orchestrator & boot lifecycle
 
 Asset resolution rules:
 - Values under `wallpaper`, `sticker`, `cornerSvg`, `userAvatar`, and `agentAvatar` pointing to relative paths (under `themes/`) are inlined into `data:` URIs.

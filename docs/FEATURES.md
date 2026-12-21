@@ -1,13 +1,15 @@
-# Antigravity Custom Theme Skill v2.0 — Technical Reference
+# Antigravity Custom Theme Skill v2.1 — Technical Reference
 
-Complete specification of v2.0 architecture, Studio tabs, loopback media server, platform installation, troubleshooting, and repository layout. See [`../references/theme-schema.md`](../references/theme-schema.md) for the exact `themes.json` token schema and v2 config keys.
+Complete specification of v2.1 architecture, Hybrid Host Bridge, Follow Model accents, Studio tabs, Scene Presets, `32×32` Pixel-Art companions, loopback media server, platform installation, troubleshooting, and repository layout. See [`../references/theme-schema.md`](../references/theme-schema.md) for the exact `themes.json` token schema and v2.1 config keys.
 
 ---
 
-## v2.0 Architecture & Core Capabilities
+## v2.1 Architecture & Core Capabilities
 
-- **Zero Live Blur Architecture (60fps Scroll):** Uses pre-baked offscreen canvas glass (`syncPrebakedGlass`) and gradient scrims instead of CSS `backdrop-filter: blur()`, preventing Electron/GPU scroll jank.
-- **Zero-Python Build Pipeline:** `scripts/build_payload.mjs` bundles all 7 modular `engine/*.js` modules plus inline SVG/raster assets using pure **Node.js >= 22** (no `npm install`, no Python required). `scripts/build_payload.py` remains available for optional Pillow `>2560px` auto-WebP downscaling.
+- **Zero Live Blur Architecture (60fps Scroll):** Uses pre-baked offscreen canvas glass (`syncPrebakedGlass`) and gradient scrims instead of CSS `backdrop-filter: blur()`, preventing Electron/GPU scroll jank — enforced in both `preset` and `follow_host` modes.
+- **Hybrid Host Bridge (`Follow Host`):** `engine/host_bridge.js` reads Antigravity's native `:root` CSS variables (`--background`, `--foreground`, `--primary`, `--card`, `--sidebar`, `--border`, `color-scheme`) via a lightweight non-subtree micro-observer, keeping native `/theme` palettes and wallpapers intact while unlocking opt-in FX, Horizon Glow, and Companions.
+- **Reactive Model Accent (`Follow Model`):** A dedicated micro-observer on `button[data-testid="model-selector-trigger"]` maps active model families (`Claude`, `Gemini Neon`, `Gemini Carbon`, `Gemini Helium`, `Gemini Hydrogen`, `Orchestrator`, `Gemini`, `GPT/o-series`) to WCAG ≥ 4.5:1 clamped accents inside `<style id="agy-accent-vars">` (~350B) and updates FX & Companions live without rebuilding the main stylesheet.
+- **Zero-Python Build Pipeline:** `scripts/build_payload.mjs` bundles all 9 modular `engine/*.js` modules plus SVG/de-inlined raster assets using pure **Node.js >= 22** (no `npm install`, no Python required). `scripts/build_payload.py` remains available for optional Pillow `>2560px` auto-WebP downscaling.
 - **Bilingual English & Vietnamese (`EN | VI`):** Instant live `EN | VI` switcher in the Studio header (`language: "en" | "vi"`) translating all Studio tabs, sidebar trigger, FX labels, and Companion quips, plus bilingual CLI support in `agy-theme.bat` (`[5]`/`[L]` toggle or `--lang vi`) and `scripts/doctor.js` (`--lang vi` / `AGY_LANG=vi`).
 - **Unified L-Glass + Split-Browser Safe:** Automatically detects Antigravity's split embedded Chromium view (`data-has-browser-hole`) and cuts an `evenodd` `clip-path` window across the shell, FX canvas, and video wallpaper so embedded pages stay crystal sharp.
 
@@ -19,20 +21,23 @@ Open via the **Custom theme** sidebar button (above **Settings**) or **`Ctrl + A
 
 ### 1. Appearance Tab
 
+- **Scene Presets Sub-Bar (`#agy-scene-bar`):** Stateless 1-click macros right below the Studio header across all tabs — **`Full Visuals`** (restores your saved visual profile snapshot from `localStorage['agy_last_visual_profile_v5']`), **`Deep Focus`** (wallpaper + subtle Horizon Glow, pauses particles & companion), and **`Silent Eco`** (`Follow Host` native `/theme`, 0% GPU FX, 0 companion DOM).
+- **Hybrid Color & Model Accent:** Switch between **Theme Presets** and **`Follow Host (/theme)`**, and toggle **Accent Tone** between **Theme Accent** and **`Follow Model`** with live detected model badge.
 - **5 Built-In Dark & Light Presets:** `WLOP Cosmic`, `Midnight Obsidian`, `Porcelain Daylight`, `Tokyo Neon`, and `Matcha Zen`.
 - **Wallpapers & Video:** Wallpaper dimming, pre-baked blur slider, custom image upload, or **local `.mp4` / `.webm` / animated `.webp` video** wallpaper.
 - **Auto-Match Colors:** `64x64` canvas color quantizer automatically deriving cohesive theme accents while enforcing **WCAG >= 4.5:1** text contrast.
-- **Personalization:** Custom user/agent avatars, typography controls, and **Auto Day/Night** (`prefers-color-scheme`) preset pairing.
+- **Personalization:** Custom user/agent avatars, typography controls, **Bubble Radius Quick-Pills** (`Auto` / `6px` / `14px` / `20px`), and **Auto Day/Night** (`prefers-color-scheme`) preset pairing.
 
 ### 2. Motion & FX Tab *(Opt-In, OFF by default = 0% CPU/GPU)*
 
 - **Ambient Particles (30fps-capped):** `Stardust`, `Sakura`, `Snowfall`, `Cyber Rain`, and GPU `Aurora Drift`.
-- **Composer FX:** Composer Living Aura and Typing Sparks.
+- **Composer & View FX:** Composer Living Aura, Typing Sparks, and opt-in pure-CSS **`Bottom Horizon Glow`** (zero `blur()`, adaptive Dark/Light alpha on Conversation & Home views).
 - **Power & Accessibility:** Auto-pauses when the window is hidden or under `prefers-reduced-motion: reduce`, plus a dedicated **WCAG 2.2.2 Pause** toggle.
 
 ### 3. Companion & Packs Tab *(Opt-In, OFF by default = 0 DOM nodes)*
 
 - **3 Anime Chibi 2D Illustrated Packs:** `Lumina` (`lumina_chibi`), `Sakura Kitsune` (`kitsune_miko`), and `Kuro-Neko` (`astral_neko`) — 4 transparent poses each (`idle`, `working`, `done`, `sleeping`), served read-only via `/assets/companions/...`.
+- **3 `32×32` Pixel-Art Packs *(Theme-Reactive)*:** `Pixel Neko` (`pixel_neko`), `Bit-Bot 32` (`pixel_bot`), and `Prism Sprite` (`pixel_spirit`) — rendered as crisp `shape-rendering="crispEdges"` inline SVGs with `data-pixel="1"`, 16px size snapping (`48`–`128px`), and stepped `steps(2, end)` / `steps(4, end)` retro animations.
 - **Cel-Shaded Chibi SVG Presets:** `Astro Cat`, `Cyber Fox`, and `Cosmic Wisp`.
 - **Cel-Shaded Chibi SVG Character Builder (`companionPreset: "builder"`):**
   - Mix & match `body` (6), `ears` (6), `eyes` (6), `mouth` (5), and `accessory` (7) with custom body/accent/cheek colors.
@@ -143,12 +148,14 @@ antigravity-custom-theme-skill/
 │   └── assets/                 # Wallpapers & SVG stickers/corners
 ├── engine/
 │   ├── i18n.js                 # Bilingual EN/VI dictionary & localized companion quips
-│   ├── palette.js              # Auto-Match Colors quantizer + WCAG >= 4.5 solver
+│   ├── palette.js              # Auto-Match Colors quantizer + WCAG >= 4.5 solver + Color 4 parser
+│   ├── host_bridge.js          # Follow Host (/theme) reader & Follow Model reactive accent bridge
 │   ├── char_builder.js         # Cel-Shaded Chibi SVG Character Builder
-│   ├── fx_ambient.js           # Opt-in 30fps Ambient Motion, Video & Typing Sparks
-│   ├── companion.js            # Opt-in Reactive Agent Companion
-│   ├── studio.js               # Native <dialog> 3-tab Studio + EN/VI switcher + .agytheme.json I/O
-│   └── core.js                 # Zero-Live-Blur CSS builder, media URL helpers & orchestrator
+│   ├── fx_ambient.js           # Opt-in 30fps Ambient Motion, Video, setAccent & Typing Sparks
+│   ├── pixel_companions.js     # AGY.COMPANION_PACKS SSOT & 32x32 crispEdges Pixel-Art SVG pack
+│   ├── companion.js            # Opt-in Reactive Agent Companion (Anime 2D, Pixel 32x32, SVG, Builder)
+│   ├── studio.js               # Native <dialog> 3-tab Studio + Scene Presets + EN/VI + .agytheme.json I/O
+│   └── core.js                 # Zero-Live-Blur dual-mode CSS builder, Horizon Glow & orchestrator
 ├── daemon/
 │   └── theme_daemon.js         # Cross-platform CDP injector, loopback media & /assets/ server
 ├── scripts/

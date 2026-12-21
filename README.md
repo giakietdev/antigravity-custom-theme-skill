@@ -1,8 +1,8 @@
 <div align="center">
 
-# Antigravity Custom Theme Skill v2.0
+# Antigravity Custom Theme Skill v2.1
 
-**Zero-dependency 60fps glassmorphic theme engine, opt-in Motion FX, Anime Chibi companions & AI Agent Skill for Antigravity.**
+**Zero-dependency 60fps hybrid theme engine (`Follow Host` + `Follow Model`), opt-in Motion FX, `32×32` Pixel-Art & Anime Chibi companions for Antigravity.**
 
 [![GitHub Stars](https://img.shields.io/github/stars/giakietdev/antigravity-custom-theme-skill?style=for-the-badge&logo=github&color=fbbf24)](https://github.com/giakietdev/antigravity-custom-theme-skill/stargazers)
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](./LICENSE)
@@ -61,7 +61,7 @@
 
 ```mermaid
 flowchart LR
-    Input["themes.json + 7 engine/*.js"] --> Build["scripts/build_payload.mjs (Pure Node 22)"]
+    Input["themes.json + 9 engine/*.js"] --> Build["scripts/build_payload.mjs (Pure Node 22)"]
     Build --> Payload["dist/theme_payload.js (Single IIFE)"]
     Payload --> Daemon["daemon/theme_daemon.js (CDP + 127.0.0.1 Media)"]
     Daemon --> Engine["Antigravity Renderer (Zero Live Blur · Studio · Opt-In FX)"]
@@ -72,9 +72,10 @@ flowchart LR
 ## Key Highlights
 
 - **Zero Live Blur (60fps):** Pre-baked offscreen canvas glass eliminates Electron scroll jank from CSS `backdrop-filter`.
-- **Pure Node.js ≥ 22 Pipeline:** Zero `npm install`, zero Python required — bundles 7 modular `engine/*.js` files cleanly.
-- **3-Tab Native `<dialog>` Studio (`Ctrl+Alt+T`):** Live EN/VI UI for presets, WCAG ≥ 4.5:1 Auto-Match Colors, video wallpapers, and `.agytheme.json` packs.
-- **Opt-In Motion FX & Companions (0% Idle):** 30fps Ambient FX and 3 Anime Chibi packs plus SVG Character Builder — off by default.
+- **Hybrid Host Bridge (`Follow Host`) & `Follow Model` Accent:** Seamlessly inherits Antigravity's native `/theme` palette & wallpapers (`colorMode: "follow_host"`), dynamically adapts accent glow to the active AI model (`accentMode: "follow_model"`), and adds an opt-in pure-CSS `Bottom Horizon Glow` (0 `blur()`).
+- **Pure Node.js ≥ 22 Pipeline:** Zero `npm install`, zero Python required — bundles 9 modular `engine/*.js` files cleanly (`< 400 KB`).
+- **3-Tab Native `<dialog>` Studio (`Ctrl+Alt+T`):** Live EN/VI UI with **Scene Presets** (`Full Visuals` | `Deep Focus` | `Silent Eco`), WCAG ≥ 4.5:1 Auto-Match Colors, video wallpapers, quick bubble radius pills, and `.agytheme.json` packs.
+- **Opt-In Motion FX & Companions (0% Idle):** 30fps Ambient FX, 3 Anime Chibi 2D packs, 3 theme-reactive **`32×32` Pixel-Art** companions (`pixel_neko`, `pixel_bot`, `pixel_spirit`), plus SVG Character Builder — off by default.
 - **Loopback Tokenized Media Server:** Streams local `.mp4`/`.webm` via HTTP 206 Range and serves read-only companion packs on `127.0.0.1`.
 - **Split-Browser Safe & 5-Layer Doctor:** `evenodd` `clip-path` keeps embedded pages sharp; `doctor.js` diagnoses all 5 runtime layers.
 

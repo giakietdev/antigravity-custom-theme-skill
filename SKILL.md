@@ -3,24 +3,26 @@ name: antigravity-custom-theme
 description: Use when the user wants to design, customize, install, update, or troubleshoot an Antigravity IDE or Manager visual theme from a wallpaper image, color palette, aesthetic mood, ambient motion effect, or interactive companion preset.
 ---
 
-# Antigravity Custom Theme Skill (v2.0)
+# Antigravity Custom Theme Skill (v2.1)
 
-Creates and applies modular, zero-dependency glassmorphic themes (static or local video wallpapers, cohesive Dark/Light palettes, Auto-Match Colors, opt-in Ambient Motion FX, reactive Agent Companion, native `<dialog>` Studio, pre-baked glass panels, and split-browser-safe overlays) to Antigravity without modifying application binaries.
+Creates and applies modular, zero-dependency glassmorphic & hybrid themes (static or local video wallpapers, `Follow Host` native `/theme` bridge, `Follow Model` reactive accents, pure-CSS `Bottom Horizon Glow`, Scene Presets, opt-in Ambient Motion FX, `32×32` Pixel-Art & Anime Chibi companions, native `<dialog>` Studio, pre-baked glass panels, and split-browser-safe overlays) to Antigravity without modifying application binaries.
 
 ## Repository Layout
 
 - `themes/themes.json` — 5 built-in Dark/Light presets (`WLOP Cosmic`, `Midnight Obsidian`, `Porcelain Daylight`, `Tokyo Neon`, `Matcha Zen`).
 - `themes/assets/` — Raster wallpapers (`.webp`/`.png`/`.jpg`) and SVG stickers/corner flourishes.
 - `assets/companions/` — Bundled 2D Anime Chibi illustrated companion packs (`lumina_chibi`, `kitsune_miko`, `astral_neko`, each with `idle.webp`, `working.webp`, `done.webp`, `sleeping.webp`) served read-only by `daemon/theme_daemon.js` at `/assets/companions/...` (not inlined into `dist/theme_payload.js`).
-- `engine/` — 7 modular client runtime files bundled into a single leak-free IIFE:
+- `engine/` — 9 modular client runtime files bundled into a single leak-free IIFE:
   - `engine/i18n.js` — Bilingual EN/VI dictionary (`language: "en" | "vi"`), `AGY.t()` interpolation, and localized Companion poke/done quips.
-  - `engine/palette.js` — Auto-Match Colors (`64x64` canvas quantizer + WCAG >= 4.5:1 contrast solver).
+  - `engine/palette.js` — Auto-Match Colors (`64x64` canvas quantizer + WCAG >= 4.5:1 contrast solver + CSS Color 4 `color(srgb ...)` & `#rrggbbaa` parser).
+  - `engine/host_bridge.js` — Hybrid Host Bridge (`colorMode: "follow_host"` reading `:root` native `/theme` tokens via non-subtree micro-observer) & `Follow Model` reactive accent (`accentMode: "follow_model"` observing `button[data-testid="model-selector-trigger"]` and updating `<style id="agy-accent-vars">` in `< 1ms`).
   - `engine/char_builder.js` — Cel-Shaded Chibi SVG Character Builder (`128x128` viewBox, `companionPreset: "builder"`, `companionChar` with `body`, `ears`, `eyes`, `mouth`, `accessory`, `bodyColor`, `accentColor`, `cheekColor`, `customQuips`, state-driven `.agy-expr-*` expressions, 4 starter templates, and Randomize).
-  - `engine/fx_ambient.js` — Opt-in 30fps Ambient Motion (`stardust`, `sakura`, `snow`, `cyber_rain`, `aurora`), local `<video>` wallpaper layer, typing sparks, WCAG pause button (`Off` = 0% CPU/GPU).
-  - `engine/companion.js` — Opt-in reactive Agent Companion supporting 3 Anime Chibi 2D packs (`lumina_chibi`, `kitsune_miko`, `astral_neko`), Cel-Shaded Chibi SVG presets (`astro_cat`, `cyber_fox`, `cosmic_wisp`), `builder`, or 3-slot custom sprites, with `44`–`128px` sizing (default `68px`), Disney Squash & Stretch animations, and live Antigravity `working`/`done`/`idle`/`sleeping`/`poke` DOM reactions (`Off` = 0 DOM nodes).
-  - `engine/studio.js` — Native `<dialog closedby="any">` 3-tab Custom Theme Studio (`Appearance`, `Motion & FX`, `Companion & Packs`) with live `EN | VI` header switcher, Anime Chibi thumbnail picker, 120×120 live Character Builder preview (`idle`/`working`/`done`/`sleeping`/`poke`), and `.agytheme.json` export/import (including `language` and `companionChar`).
-  - `engine/core.js` — Orchestrator, `AGY.resolveAssetUrl()` / `AGY.resolveMediaUrl()`, Zero-Live-Blur L-glass CSS builder, split-browser hole cutout, typography/day-night sync, resilient sidebar trigger (`[data-testid="settings-button"]`), and `Ctrl+Alt+T` / `Cmd+Option+T` shortcut.
-- `scripts/build_payload.mjs` — **Primary zero-dependency Node.js >= 22 bundler** (`themes/themes.json` + 7 `engine/*.js` modules -> gitignored `dist/theme_payload.js`).
+  - `engine/fx_ambient.js` — Opt-in 30fps Ambient Motion (`stardust`, `sakura`, `snow`, `cyber_rain`, `aurora`), live `setAccent()`, local `<video>` wallpaper layer, typing sparks, WCAG pause button (`Off` = 0% CPU/GPU).
+  - `engine/pixel_companions.js` — SSOT `AGY.COMPANION_PACKS` registry and compact RLE `32×32` `crispEdges` SVG renderer for 3 theme-reactive Pixel-Art companions (`pixel_neko`, `pixel_bot`, `pixel_spirit`).
+  - `engine/companion.js` — Opt-in reactive Agent Companion supporting 3 Anime Chibi 2D packs (`lumina_chibi`, `kitsune_miko`, `astral_neko`), 3 `32×32` Pixel-Art packs (`pixel_neko`, `pixel_bot`, `pixel_spirit` with `data-pixel="1"`, 16px size snapping, and `steps(2, end)` retro animations), Cel-Shaded Chibi SVG presets (`astro_cat`, `cyber_fox`, `cosmic_wisp`), `builder`, or 3-slot custom sprites (`Off` = 0 DOM nodes).
+  - `engine/studio.js` — Native `<dialog closedby="any">` 3-tab Custom Theme Studio (`Appearance`, `Motion & FX`, `Companion & Packs`) with stateless **Scene Presets** sub-bar (`Full Visuals` | `Deep Focus` | `Silent Eco`), `Follow Host` / `Follow Model` controls, quick bubble radius pills (`Auto / 6 / 14 / 20px`), `Bottom Horizon Glow` toggle, live `EN | VI` header switcher, and `.agytheme.json` v2.1 export/import.
+  - `engine/core.js` — Orchestrator, dual-mode `preset` / `follow_host` Zero-Live-Blur CSS builder, pure-CSS `Bottom Horizon Glow`, split-browser hole cutout, typography/day-night sync, resilient sidebar trigger (`[data-testid="settings-button"]`), and `Ctrl+Alt+T` / `Cmd+Option+T` shortcut.
+- `scripts/build_payload.mjs` — **Primary zero-dependency Node.js >= 22 bundler** (`themes/themes.json` + 9 `engine/*.js` modules -> gitignored `dist/theme_payload.js`).
 - `scripts/build_payload.py` — Optional Python multi-module bundler preserving Pillow `>2560px` / `256px` WebP downscaling.
 - `daemon/theme_daemon.js` — Cross-platform Node.js >= 22 CDP injector + loopback-only (`127.0.0.1:0`) tokenized HTTP Range media server serving gitignored `user_media/` and read-only `/assets/companions/...` sprite packs.
 - `scripts/doctor.js` — 5-layer cross-platform bilingual EN/VI diagnostic CLI (`node scripts/doctor.js [--lang vi]`).

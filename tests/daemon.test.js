@@ -315,15 +315,18 @@ describe('Loopback Media Server security, CORS, Range, and /theme-assets', () =>
 
 describe('Config persistence hardening', () => {
     it('sanitizes config patches against ALLOWED_CONFIG_KEYS and blocks prototype pollution', () => {
-        const raw = JSON.parse('{"themeName":"WLOP Cosmic","dimming":55,"unknownKey":"drop","__proto__":{"polluted":true},"constructor":"bad"}');
+        const raw = JSON.parse('{"themeName":"WLOP Cosmic","dimming":55,"colorMode":"follow_host","accentMode":"follow_model","horizonGlow":true,"unknownKey":"drop","__proto__":{"polluted":true},"constructor":"bad"}');
         const cleaned = sanitizeConfigPatch(raw);
         assert.equal(cleaned.themeName, 'WLOP Cosmic');
         assert.equal(cleaned.dimming, 55);
+        assert.equal(cleaned.colorMode, 'follow_host');
+        assert.equal(cleaned.accentMode, 'follow_model');
+        assert.equal(cleaned.horizonGlow, true);
         assert.equal('unknownKey' in cleaned, false);
         assert.equal(Object.prototype.hasOwnProperty.call(cleaned, '__proto__'), false);
         assert.equal(Object.prototype.hasOwnProperty.call(cleaned, 'constructor'), false);
         assert.equal(({}).polluted, undefined);
-        assert.equal(ALLOWED_CONFIG_KEYS.size, 31);
+        assert.equal(ALLOWED_CONFIG_KEYS.size, 34);
         assert.equal(MAX_CONFIG_BYTES, 4 * 1024 * 1024);
     });
 

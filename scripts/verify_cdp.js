@@ -111,7 +111,8 @@ const INSPECT_EXPR = `(() => {
     const shellEl = document.querySelector('.agy-shell');
     const projPill = document.querySelector('[data-testid="project-selector-trigger"]');
     const envPill = document.querySelector('[aria-label="Select Environment"]');
-    const footerPill = document.querySelector('.surface-composer .agy-composer-footer :is(button, [role="button"]):not([data-testid="input-send-button"]):not([data-testid="input-cancel-button"])');
+    const footerBtn = document.querySelector('.surface-composer .agy-composer-footer :is(button, [role="button"]):not([data-testid="input-send-button"]):not([data-testid="input-cancel-button"]):not([data-testid="voice-start-button"]):not([data-testid="voice-live-pill"] *)');
+    const voiceBtn = document.querySelector('.surface-composer .agy-composer-footer [data-testid="voice-start-button"]');
     const styleTagBytes = styleEl ? new TextEncoder().encode(styleEl.textContent || '').length : 0;
     const scrollers = Array.from(document.querySelectorAll('.overflow-y-auto, [data-main-content-body], [data-side-panel-body]'));
     const liveBlurScrollers = scrollers.filter((el) => /blur\\(/i.test(getComputedStyle(el).backdropFilter || ''));
@@ -144,6 +145,16 @@ const INSPECT_EXPR = `(() => {
         : null;
     const language = (state && state.language) || localStorage.getItem('agy_language_v4') || initCfg.language || 'en';
     const companionPreset = (state && state.companionPreset) || localStorage.getItem('agy_companion_preset_v4') || initCfg.companionPreset || 'astro_cat';
+    const colorMode = (state && state.colorMode) || localStorage.getItem('agy_color_mode_v5') || initCfg.colorMode || 'preset';
+    const accentMode = (state && state.accentMode) || localStorage.getItem('agy_accent_mode_v5') || initCfg.accentMode || 'theme';
+    const horizonGlow = typeof (state && state.horizonGlow) === 'boolean'
+        ? state.horizonGlow
+        : (localStorage.getItem('agy_horizon_glow_v5') === 'true' || Boolean(initCfg.horizonGlow));
+    const modelBtn = document.querySelector('button[data-testid="model-selector-trigger"]');
+    const detectedModel = modelBtn
+        ? ((modelBtn.getAttribute('data-model-label') || modelBtn.getAttribute('aria-label') || modelBtn.textContent || '').trim() || null)
+        : null;
+    const accentVarsPresent = Boolean(document.getElementById('agy-accent-vars'));
     const charBuilderReady = Boolean(
         (state && state.companionChar && typeof state.companionChar === 'object') ||
         document.getElementById('agy-custom-theme-modal-dialog') ||
@@ -161,7 +172,8 @@ const INSPECT_EXPR = `(() => {
         shellHoleActive: shellEl ? shellEl.getAttribute('data-agy-hole-active') : null,
         projectPillBg: projPill ? getComputedStyle(projPill).backgroundColor : null,
         envPillBg: envPill ? getComputedStyle(envPill).backgroundColor : null,
-        composerFooterPillBg: footerPill ? getComputedStyle(footerPill).backgroundColor : null,
+        composerFooterBtnColor: footerBtn ? getComputedStyle(footerBtn).color : null,
+        voiceBtnBg: voiceBtn ? getComputedStyle(voiceBtn).backgroundColor : null,
         styleTagBytes,
         scrollerCount: scrollers.length,
         liveBlurScrollerCount: liveBlurScrollers.length,
@@ -178,6 +190,11 @@ const INSPECT_EXPR = `(() => {
         language,
         companionPreset,
         charBuilderReady,
+        colorMode,
+        accentMode,
+        horizonGlow,
+        detectedModel,
+        accentVarsPresent,
     };
 })()`;
 
