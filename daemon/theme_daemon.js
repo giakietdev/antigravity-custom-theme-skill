@@ -13,6 +13,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 const { filterCandidateTargets, WORKBENCH_VERIFY_EXPR } = require('../scripts/cdp_targets');
@@ -781,35 +782,218 @@ function log(msg) {
     }
 }
 
-function isPidAlive(pid) {
+const LOCK_APP_ID = 'antigravity-custom-theme-daemon';
+
+// Build a deterministic per-user, per-repo kernel IPC endpoint:
+// - Windows: Named Pipe (\\.\pipe\...) lives solely in kernel memory and is destroyed
+//   instantly by the OS when the owning process dies or reboots (immune to PID recycling).
+// - macOS/Linux: 0600 UNIX domain socket in os.tmpdir() (keeps repo clean & < 104B sun_path).
+function resolveLockEndpoint(rootDir = ROOT_DIR) {
+    const normalizedRoot = process.platform === 'win32'
+        ? path.resolve(rootDir).toLowerCase()
+        : path.resolve(rootDir);
+    let userTag = '';
     try {
-        process.kill(pid, 0);
-        return true;
+        userTag = typeof process.getuid === 'function'
+            ? `u${process.getuid()}`
+            : String(os.userInfo().username || process.env.USERNAME || 'user').toLowerCase();
     } catch (_) {
-        return false;
+        userTag = String(process.env.USERNAME || process.env.USER || 'user').toLowerCase();
     }
+    const hash = crypto
+        .createHash('sha256')
+        .update(`${userTag}\0${normalizedRoot}`)
+        .digest('hex')
+        .slice(0, 16);
+    if (process.platform === 'win32') {
+        return `\\\\.\\pipe\\agy-theme-daemon-${hash}`;
+    }
+    return path.join(os.tmpdir(), `agy-theme-daemon-${hash}.sock`);
 }
 
-function acquirePidLock() {
-    if (fs.existsSync(PID_FILE)) {
-        const existingPid = parseInt(fs.readFileSync(PID_FILE, 'utf8').trim(), 10);
-        if (existingPid && existingPid !== process.pid && isPidAlive(existingPid)) {
-            log(`Another daemon instance is already running (PID ${existingPid}). Exiting.`);
-            process.exit(0);
-        }
-    }
-    fs.writeFileSync(PID_FILE, String(process.pid), 'utf8');
+function probeLockOwner(endpoint, timeoutMs = 600) {
+    return new Promise((resolve) => {
+        let settled = false;
+        let connected = false;
+        let buf = '';
+        const finish = (result) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            try {
+                socket.destroy();
+            } catch (_) {}
+            resolve(result);
+        };
+        const socket = net.createConnection(endpoint);
+        const timer = setTimeout(() => {
+            finish({ alive: connected, pid: null, code: 'TIMEOUT' });
+        }, timeoutMs);
+        if (typeof timer.unref === 'function') timer.unref();
+
+        socket.on('connect', () => {
+            connected = true;
+        });
+        socket.on('data', (chunk) => {
+            if (buf.length < 512) {
+                buf += chunk.toString('utf8');
+            }
+            if (buf.includes('\n')) {
+                try {
+                    const parsed = JSON.parse(buf.split('\n')[0].trim());
+                    const pid = parsed && parsed.app === LOCK_APP_ID && Number.isInteger(parsed.pid)
+                        ? parsed.pid
+                        : null;
+                    finish({ alive: true, pid });
+                } catch (_) {
+                    finish({ alive: true, pid: null });
+                }
+            }
+        });
+        socket.on('end', () => {
+            let pid = null;
+            try {
+                const parsed = JSON.parse(buf.trim());
+                if (parsed && parsed.app === LOCK_APP_ID && Number.isInteger(parsed.pid)) {
+                    pid = parsed.pid;
+                }
+            } catch (_) {}
+            finish({ alive: connected, pid });
+        });
+        socket.on('error', (err) => {
+            finish({ alive: connected, pid: null, code: err && err.code ? err.code : 'ERROR' });
+        });
+    });
 }
 
-function removePidLock() {
+function listenLockServer(endpoint, ownerPid) {
+    return new Promise((resolve, reject) => {
+        const server = net.createServer((socket) => {
+            socket.on('error', () => {});
+            try {
+                socket.end(`${JSON.stringify({ app: LOCK_APP_ID, pid: ownerPid })}\n`);
+            } catch (_) {}
+        });
+        const onError = (err) => {
+            server.removeListener('listening', onListening);
+            try {
+                server.close();
+            } catch (_) {}
+            reject(err);
+        };
+        const onListening = () => {
+            server.removeListener('error', onError);
+            server.on('error', () => {});
+            if (process.platform !== 'win32') {
+                try {
+                    fs.chmodSync(endpoint, 0o600);
+                } catch (_) {}
+            }
+            resolve(server);
+        };
+        server.once('error', onError);
+        server.once('listening', onListening);
+        server.listen(endpoint);
+    });
+}
+
+function removePidFileIfOwned(pidFile = PID_FILE, ownerPid = process.pid) {
     try {
-        if (fs.existsSync(PID_FILE)) {
-            const pid = parseInt(fs.readFileSync(PID_FILE, 'utf8').trim(), 10);
-            if (pid === process.pid) {
-                fs.unlinkSync(PID_FILE);
+        if (pidFile && fs.existsSync(pidFile)) {
+            const pid = parseInt(fs.readFileSync(pidFile, 'utf8').trim(), 10);
+            if (pid === ownerPid) {
+                fs.unlinkSync(pidFile);
             }
         }
     } catch (_) {}
+}
+
+function removeUnixSocketIfPresent(endpoint) {
+    if (process.platform === 'win32' || !endpoint) return;
+    try {
+        const st = fs.lstatSync(endpoint);
+        if (st.isSocket()) {
+            fs.unlinkSync(endpoint);
+        }
+    } catch (_) {}
+}
+
+// Acquire an OS-enforced single-instance lock via Named Pipe / UNIX socket.
+// Never trusts daemon.pid + kill(pid, 0) alone because Windows/OS PID recycling
+// after a reboot can assign the old PID to an unrelated process and silently block startup.
+async function acquireInstanceLock(options = {}) {
+    const rootDir = options.rootDir || ROOT_DIR;
+    const pidFile = options.pidFile === undefined ? PID_FILE : options.pidFile;
+    const endpoint = options.endpoint || resolveLockEndpoint(rootDir);
+    const ownerPid = Number.isInteger(options.ownerPid) ? options.ownerPid : process.pid;
+
+    let server = null;
+    try {
+        server = await listenLockServer(endpoint, ownerPid);
+    } catch (err) {
+        if (!err || err.code !== 'EADDRINUSE') {
+            throw err;
+        }
+        const probe = await probeLockOwner(endpoint);
+        if (probe.alive || process.platform === 'win32') {
+            return { acquired: false, ownerPid: probe.pid, endpoint, server: null, release: () => {} };
+        }
+        // POSIX only: stale socket left behind after crash/reboot — unlink only if genuine socket.
+        removeUnixSocketIfPresent(endpoint);
+        try {
+            server = await listenLockServer(endpoint, ownerPid);
+        } catch (retryErr) {
+            if (retryErr && retryErr.code === 'EADDRINUSE') {
+                const retryProbe = await probeLockOwner(endpoint);
+                return { acquired: false, ownerPid: retryProbe.pid, endpoint, server: null, release: () => {} };
+            }
+            throw retryErr;
+        }
+    }
+
+    if (pidFile) {
+        fs.writeFileSync(pidFile, String(ownerPid), 'utf8');
+    }
+
+    let released = false;
+    const release = () => {
+        if (released) return Promise.resolve();
+        released = true;
+        removePidFileIfOwned(pidFile, ownerPid);
+        const srv = server;
+        server = null;
+        if (!srv) {
+            removeUnixSocketIfPresent(endpoint);
+            return Promise.resolve();
+        }
+        return new Promise((resolve) => {
+            try {
+                srv.close(() => {
+                    removeUnixSocketIfPresent(endpoint);
+                    resolve();
+                });
+            } catch (_) {
+                removeUnixSocketIfPresent(endpoint);
+                resolve();
+            }
+        });
+    };
+
+    return { acquired: true, ownerPid, endpoint, server, release };
+}
+
+let activeInstanceLock = null;
+
+function releaseInstanceLock() {
+    if (activeInstanceLock) {
+        const lock = activeInstanceLock;
+        activeInstanceLock = null;
+        lock.release();
+        // Ensure synchronous POSIX socket cleanup when called from process.on('exit').
+        removeUnixSocketIfPresent(lock.endpoint);
+        return;
+    }
+    removePidFileIfOwned(PID_FILE, process.pid);
 }
 
 function readConfig(configPath = CONFIG_FILE) {
@@ -1205,7 +1389,7 @@ function shutdown(signal) {
         } catch (_) {}
         mediaServer = null;
     }
-    removePidLock();
+    releaseInstanceLock();
     process.exit(0);
 }
 
@@ -1215,10 +1399,21 @@ async function startDaemon() {
         process.exit(1);
     }
 
-    acquirePidLock();
+    try {
+        activeInstanceLock = await acquireInstanceLock();
+    } catch (err) {
+        log(`Failed to acquire daemon instance lock: ${err.message}`);
+        process.exit(1);
+    }
+    if (!activeInstanceLock.acquired) {
+        const holder = activeInstanceLock.ownerPid ? `PID ${activeInstanceLock.ownerPid}` : 'active IPC lock';
+        log(`Another daemon instance is already running (${holder}). Exiting.`);
+        process.exit(0);
+    }
+
     process.on('SIGINT', () => shutdown('SIGINT'));
     process.on('SIGTERM', () => shutdown('SIGTERM'));
-    process.on('exit', removePidLock);
+    process.on('exit', releaseInstanceLock);
 
     try {
         const started = await startMediaServer(MEDIA_DIR, {
@@ -1251,6 +1446,9 @@ module.exports = {
     saveConfig,
     sanitizeConfigPatch,
     canonicalJson,
+    resolveLockEndpoint,
+    acquireInstanceLock,
+    probeLockOwner,
     ASSETS_DIR,
     THEME_ASSETS_DIR,
     SAFE_ASSET_SUBPATH_RE,

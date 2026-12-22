@@ -19,6 +19,8 @@ const {
     readConfig,
     sanitizeConfigPatch,
     canonicalJson,
+    resolveLockEndpoint,
+    acquireInstanceLock,
     ALLOWED_CONFIG_KEYS,
     MAX_CONFIG_BYTES,
 } = require('../daemon/theme_daemon');
@@ -352,6 +354,69 @@ describe('Config persistence hardening', () => {
             assert.doesNotThrow(() => canonicalJson(protoInput));
             assert.equal(({}).polluted, undefined);
         } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+});
+
+describe('Single-instance OS kernel IPC lock (PID recycling defense)', () => {
+    it('acquires lock despite recycled live PID in daemon.pid, blocks true second instance, and re-acquires after release', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lock-test-'));
+        const pidFile = path.join(tmpDir, 'daemon.pid');
+        let lock1 = null;
+        let lock3 = null;
+        try {
+            const epA = resolveLockEndpoint(path.join(tmpDir, 'repo-a'));
+            const epB = resolveLockEndpoint(path.join(tmpDir, 'repo-b'));
+            assert.notEqual(epA, epB);
+            if (process.platform === 'win32') {
+                assert.ok(epA.startsWith('\\\\.\\pipe\\agy-theme-daemon-'));
+            } else {
+                assert.ok(epA.endsWith('.sock'));
+            }
+
+            // Simulate Windows/OS reboot PID recycling: daemon.pid holds a currently LIVE
+            // unrelated process PID (our parent/current process) while no daemon owns the IPC lock.
+            const liveUnrelatedPid = process.ppid && process.ppid > 0 ? process.ppid : process.pid;
+            fs.writeFileSync(pidFile, String(liveUnrelatedPid), 'utf8');
+
+            lock1 = await acquireInstanceLock({
+                rootDir: tmpDir,
+                pidFile,
+                ownerPid: 42424,
+            });
+            assert.equal(lock1.acquired, true);
+            assert.equal(fs.readFileSync(pidFile, 'utf8').trim(), '42424');
+
+            // A genuine second daemon instance targeting the same repo MUST be rejected
+            // with the verified ownerPid from the kernel IPC lock.
+            const lock2 = await acquireInstanceLock({
+                rootDir: tmpDir,
+                pidFile,
+                ownerPid: 55555,
+            });
+            assert.equal(lock2.acquired, false);
+            assert.equal(lock2.ownerPid, 42424);
+            assert.equal(fs.readFileSync(pidFile, 'utf8').trim(), '42424');
+
+            // Releasing lock1 removes daemon.pid and frees the kernel endpoint for re-acquisition.
+            await lock1.release();
+            lock1 = null;
+            assert.equal(fs.existsSync(pidFile), false);
+
+            lock3 = await acquireInstanceLock({
+                rootDir: tmpDir,
+                pidFile,
+                ownerPid: 55555,
+            });
+            assert.equal(lock3.acquired, true);
+            assert.equal(fs.readFileSync(pidFile, 'utf8').trim(), '55555');
+            await lock3.release();
+            lock3 = null;
+            assert.equal(fs.existsSync(pidFile), false);
+        } finally {
+            if (lock1) await lock1.release();
+            if (lock3) await lock3.release();
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }
     });
