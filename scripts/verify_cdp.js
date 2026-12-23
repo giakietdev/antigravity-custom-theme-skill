@@ -118,7 +118,16 @@ const INSPECT_EXPR = `(() => {
     const liveBlurScrollers = scrollers.filter((el) => /blur\\(/i.test(getComputedStyle(el).backdropFilter || ''));
     const shellBackdrop = shellEl ? (getComputedStyle(shellEl).backdropFilter || 'none') : 'none';
     const hasLiveBlurRule = /blur\\(/i.test(shellBackdrop) || liveBlurScrollers.length > 0;
-    const prebakedGlassPresent = shellEl ? Boolean(shellEl.style.getPropertyValue('--agy-l-glass-bg')) : false;
+    const glassLayerEl = document.getElementById('agy-glass-layer');
+    const holeLayerEl = document.getElementById('agy-hole-layer');
+    const prebakedGlassPresent = Boolean(
+        (glassLayerEl && glassLayerEl.style.display !== 'none' && /url\\(/i.test(glassLayerEl.style.backgroundImage || '')) ||
+        (shellEl && shellEl.style.getPropertyValue('--agy-l-glass-bg'))
+    );
+    const shellLegacyVarsPresent = shellEl ? [
+        '--agy-sidebar-w', '--agy-hdr-h', '--agy-side-l', '--agy-side-t',
+        '--agy-side-r', '--agy-side-b', '--agy-hole-clip', '--agy-l-glass-bg',
+    ].some((p) => Boolean(shellEl.style.getPropertyValue(p))) : false;
     const fxCanvas = document.getElementById('agy-fx-canvas');
     const fxAurora = document.getElementById('agy-fx-aurora');
     const compRoot = document.getElementById('agy-companion-root');
@@ -168,6 +177,9 @@ const INSPECT_EXPR = `(() => {
         shellFound: Boolean(shellEl),
         shellBgImagePresent: shellEl ? getComputedStyle(shellEl).backgroundImage !== 'none' : false,
         prebakedGlassPresent,
+        glassLayerPresent: Boolean(glassLayerEl),
+        holeLayerPresent: Boolean(holeLayerEl),
+        shellLegacyVarsPresent,
         hasBrowserHole: document.body.dataset.hasBrowserHole || null,
         shellHoleActive: shellEl ? shellEl.getAttribute('data-agy-hole-active') : null,
         projectPillBg: projPill ? getComputedStyle(projPill).backgroundColor : null,

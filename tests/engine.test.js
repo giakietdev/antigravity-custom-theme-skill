@@ -937,6 +937,206 @@ describe('Audit Cấp 1 Red-Team Regression Suite (P0-01, P1-01..P1-07, P2-01..P
     });
 });
 
+describe('v2.1.2 Zero-Recalc Overlay Regression Suite', () => {
+    it('mounts isolated leaf #agy-glass-layer & #agy-hole-layer appended to .agy-shell with zero inherited CSS vars on .agy-shell', () => {
+        const { document, shell, windowObj, observers, loadModule } = createSandbox();
+
+        // Pre-populate realistic shell structure so :first-of-type, sidebar, titlebar, side panel & browser hole can be tested
+        const firstChild = document.createElement('div');
+        firstChild.id = 'native-first-child';
+        shell.appendChild(firstChild);
+
+        const sidebarPane = document.createElement('div');
+        sidebarPane.getBoundingClientRect = () => ({ left: 0, top: 0, right: 260, bottom: 800, width: 260, height: 800 });
+        const sidebarSplit = document.createElement('div');
+        sidebarSplit.firstElementChild = sidebarPane;
+
+        const titleBar = document.createElement('div');
+        titleBar.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1280, bottom: 48, width: 1280, height: 48 });
+
+        let sideWidth = 0;
+        const sideClipWrap = document.createElement('div');
+        sideClipWrap.getBoundingClientRect = () => ({ left: 1280 - sideWidth, top: 48, right: 1280, bottom: 800, width: sideWidth, height: 752 });
+
+        const sideBody = document.createElement('div');
+        const sideContent = document.createElement('div');
+        sideBody.appendChild(sideContent);
+        sideBody.getBoundingClientRect = () => ({ left: 1280 - sideWidth, top: 48, right: 1280, bottom: 800, width: sideWidth, height: 752 });
+        sideBody.contains = (node) => node === holeNode && holeInsideSide;
+
+        const auxSplit = document.createElement('div');
+        auxSplit.appendChild(sideClipWrap);
+        sideClipWrap.appendChild(sideBody);
+        sideBody.closest = (sel) => (sel.includes('aux-pane-split') ? auxSplit : null);
+
+        let holeActive = false;
+        let holeInsideSide = false;
+        const holeNode = document.createElement('div');
+        holeNode.getBoundingClientRect = () => ({ left: 640, top: 48, right: 1260, bottom: 780, width: 620, height: 732 });
+        sideBody.querySelector = (sel) => (holeActive && holeInsideSide && sel.includes('data-browser-hole') ? holeNode : null);
+
+        const origShellQs = shell.querySelector.bind(shell);
+        shell.querySelector = (sel) => {
+            if (sel === '[data-testid="sidebar-split"]') return sidebarSplit;
+            if (sel === '[class*="@container/titlebar"]') return titleBar;
+            if (sel === '[data-side-panel-body="true"]') return sideBody;
+            if (sel === '[data-browser-hole]:not([data-browser-hole="false"])') return holeActive ? holeNode : null;
+            return origShellQs(sel);
+        };
+
+        // Track rAF callbacks to verify ResizeObserver coalescing
+        const rafQueue = [];
+        windowObj.requestAnimationFrame = (cb) => { rafQueue.push(cb); return rafQueue.length; };
+        const origDocQsa = document.querySelectorAll.bind(document);
+        document.querySelectorAll = (sel) => {
+            if (sel === '[data-agy-panel-hole]') return sideBody.dataset.agyPanelHole ? [sideBody] : [];
+            return origDocQsa(sel);
+        };
+
+        // Provide requestAnimationFrame on VM global as well
+        loadModule('engine/fx_ambient.js');
+        loadModule('engine/core.js');
+
+        const glassEl = document.getElementById('agy-glass-layer');
+        const holeEl = document.getElementById('agy-hole-layer');
+        assert.ok(glassEl, '#agy-glass-layer must be created');
+        assert.ok(holeEl, '#agy-hole-layer must be created');
+        assert.equal(shell.children[0], firstChild, 'Overlay layers must be appended, never prepended before :first-of-type');
+        assert.equal(glassEl.parentElement, shell);
+        assert.equal(holeEl.parentElement, shell);
+
+        // Initial closed side-panel L-shape clip written directly on #agy-glass-layer
+        assert.equal(glassEl.style.clipPath, 'polygon(0 0, 100% 0, 100% 48px, 260px 48px, 260px 100%, 0 100%)');
+        assert.equal(holeEl.style.display, 'none');
+
+        // .agy-shell must NEVER have inherited layout/glass CSS custom properties or data-agy-side-glass
+        const forbiddenShellProps = [
+            '--agy-sidebar-w', '--agy-hdr-h', '--agy-side-l', '--agy-side-t',
+            '--agy-side-r', '--agy-side-b', '--agy-hole-clip', '--agy-l-glass-bg',
+        ];
+        for (const prop of forbiddenShellProps) {
+            assert.equal(shell.style.getPropertyValue(prop), '', `.agy-shell must not set inherited CSS var ${prop}`);
+        }
+        assert.equal(shell.dataset.agySideGlass, undefined, '.agy-shell must not toggle data-agy-side-glass');
+
+        // CSS hygiene checks: no :has([data-browser-hole] on side-panel-body, no will-change: scroll-position, no ::before/::after overlays, contain: strict & stacking exclusions present
+        const styleEl = document.getElementById('antigravity-custom-theme-active');
+        const css = styleEl.textContent;
+        assert.ok(!css.includes('.agy-shell .overflow-y-auto { will-change: scroll-position; }'), 'Must remove global will-change: scroll-position');
+        assert.ok(!css.includes('.agy-shell::before'), 'Must replace .agy-shell::before with #agy-glass-layer');
+        assert.ok(!css.includes('.agy-shell[data-agy-hole-active="1"]::after'), 'Must replace .agy-shell::after with #agy-hole-layer');
+        assert.ok(!/\[data-side-panel-body="true"\][^{]*:has\(\[data-browser-hole\]/.test(css), 'Must replace :has([data-browser-hole]) on side-panel-body');
+        assert.ok(css.includes('[data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not([data-agy-panel-hole="1"])'));
+        assert.ok(css.includes('#agy-glass-layer { position: absolute; inset: 0; z-index: 1; pointer-events: none; contain: strict;'));
+        assert.ok(css.includes('#agy-hole-layer { position: absolute; inset: 0; z-index: 0; pointer-events: none; contain: strict;'));
+        assert.ok(css.includes('.agy-shell > div:not(:first-of-type):not(#agy-fx-aurora):not(#agy-glass-layer):not(#agy-hole-layer)'));
+        assert.ok(css.includes(':not(.settings-modal-container):not(#agy-glass-layer):not(#agy-hole-layer)'));
+
+        // Slide side panel open -> clipPath updates directly on #agy-glass-layer with evenodd cutout, still 0 vars on .agy-shell
+        sideWidth = 420;
+        windowObj.__ANTIGRAVITY_APPLY_CUSTOM_THEME__({}, { persist: false });
+        assert.equal(
+            glassEl.style.clipPath,
+            'polygon(evenodd, 0 0, 100% 0, 100% 48px, 260px 48px, 260px 100%, 0 100%, 0 0, 860px 48px, 1280px 48px, 1280px 800px, 860px 800px, 860px 48px)'
+        );
+        for (const prop of forbiddenShellProps) {
+            assert.equal(shell.style.getPropertyValue(prop), '', `.agy-shell must stay clean of ${prop} when side panel opens`);
+        }
+
+        // Open Split Browser hole inside side panel -> #agy-hole-layer shows with clipPath, sideBody gets data-agy-panel-hole="1"
+        document.body.setAttribute('data-has-browser-hole', 'true');
+        holeActive = true;
+        holeInsideSide = true;
+        windowObj.__ANTIGRAVITY_APPLY_CUSTOM_THEME__({}, { persist: false });
+        assert.equal(holeEl.style.display, 'block');
+        assert.equal(
+            holeEl.style.clipPath,
+            'polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, 640px 48px, 1260px 48px, 1260px 780px, 640px 780px, 640px 48px)'
+        );
+        assert.equal(sideBody.dataset.agyPanelHole, '1');
+        assert.equal(shell.style.getPropertyValue('--agy-hole-clip'), '');
+
+        // Close Split Browser hole -> #agy-hole-layer hides and data-agy-panel-hole clears
+        document.body.removeAttribute('data-has-browser-hole');
+        holeActive = false;
+        holeInsideSide = false;
+        windowObj.__ANTIGRAVITY_APPLY_CUSTOM_THEME__({}, { persist: false });
+        assert.equal(holeEl.style.display, 'none');
+        assert.equal(sideBody.dataset.agyPanelHole, undefined);
+
+        // Verify ResizeObserver coalesces via rAF (does not run syncShellMetrics synchronously on observer callback)
+        const ro = observers.find((o) => o.records.some((r) => r.target === shell));
+        assert.ok(ro, 'ResizeObserver should observe .agy-shell');
+        sideWidth = 500;
+        const clipBeforeRo = glassEl.style.clipPath;
+        ro.cb();
+        assert.equal(glassEl.style.clipPath, clipBeforeRo, 'ResizeObserver callback must defer sync via rAF, not write synchronously');
+
+        // Verify removeCustomTheme() removes both overlay layers and cleans data-agy-panel-hole
+        sideBody.dataset.agyPanelHole = '1';
+        windowObj.__ANTIGRAVITY_REMOVE_CUSTOM_THEME__();
+        assert.equal(document.getElementById('agy-glass-layer'), null, 'removeCustomTheme must remove #agy-glass-layer');
+        assert.equal(document.getElementById('agy-hole-layer'), null, 'removeCustomTheme must remove #agy-hole-layer');
+        assert.equal(sideBody.dataset.agyPanelHole, undefined, 'removeCustomTheme must clear data-agy-panel-hole');
+    });
+
+    it('onDomMutation skips side-panel & sidecar-iframe-slot mutations and short-circuits closest() calls', () => {
+        const { document, windowObj, observers, loadModule } = createSandbox();
+
+        loadModule('engine/fx_ambient.js');
+        loadModule('engine/core.js');
+
+        // Mount sidebar trigger after boot() stale cleanup so sidebarBtnExists === true
+        const sidebarBtn = document.createElement('button');
+        sidebarBtn.id = 'agy-custom-theme-sidebar-btn';
+        document.body.appendChild(sidebarBtn);
+
+        const mo = observers.find((o) => o.records.some((r) => r.target === document.body && r.opts && r.opts.subtree === true));
+        assert.ok(mo, 'MutationObserver should observe document.body');
+
+        let pdfClosestCalls = 0;
+        const pdfNode = {
+            nodeType: 1,
+            closest(sel) {
+                pdfClosestCalls++;
+                return sel.includes('[data-side-panel-body="true"]') ? {} : null;
+            },
+        };
+        const swarmNode = {
+            nodeType: 1,
+            closest(sel) {
+                return sel.includes('[data-testid="sidecar-iframe-slot"]') ? {} : null;
+            },
+        };
+
+        windowObj.__AGY_TICK_TIMER__ = 0;
+        windowObj.__AGY_TICK_RAF__ = 0;
+        mo.cb([
+            { type: 'childList', target: pdfNode },
+            { type: 'childList', target: swarmNode },
+        ]);
+        assert.equal(pdfClosestCalls, 1);
+        assert.equal(windowObj.__AGY_TICK_TIMER__, 0, 'PDF/Swarm side-panel mutations must not schedule tick()');
+
+        let extraClosestCalls = 0;
+        const relevantNode = {
+            nodeType: 1,
+            closest() {
+                extraClosestCalls++;
+                return null;
+            },
+        };
+        mo.cb([
+            { type: 'childList', target: relevantNode },
+            { type: 'childList', target: relevantNode },
+            { type: 'childList', target: relevantNode },
+            { type: 'childList', target: relevantNode },
+        ]);
+        assert.equal(extraClosestCalls, 1, 'Once relevantChildChange is true, subsequent childList mutations must not call closest()');
+        assert.ok(windowObj.__AGY_TICK_TIMER__, 'Relevant non-ignored DOM mutation should schedule tick()');
+    });
+});
+
 describe('PM-005 Public Docs Hygiene', () => {
     it('public docs contain zero internal LEAD references or personal machine paths', () => {
         const publicDocs = [

@@ -601,23 +601,146 @@
     }
   }
 
+  const GLASS_LAYER_ID = 'agy-glass-layer';
+  const HOLE_LAYER_ID = 'agy-hole-layer';
+
+  function getOverlayCache() {
+    if (!window.__AGY_OVERLAY_CACHE__) {
+      window.__AGY_OVERLAY_CACHE__ = {
+        glassEl: null,
+        glassClip: null,
+        glassDisplay: null,
+        glassBgImage: null,
+        glassBgColor: null,
+        holeEl: null,
+        holeClip: null,
+        holeDisplay: null,
+        fxHoleClip: null,
+      };
+    }
+    return window.__AGY_OVERLAY_CACHE__;
+  }
+
+  function resetOverlayCache() {
+    window.__AGY_OVERLAY_CACHE__ = null;
+  }
+
+  function ensureOverlayLayer(shell, id) {
+    if (!shell) return null;
+    let el = document.getElementById(id);
+    if (!el) {
+      el = document.createElement('div');
+      el.id = id;
+      el.setAttribute('aria-hidden', 'true');
+      shell.appendChild(el);
+    } else if (el.parentElement !== shell) {
+      shell.appendChild(el);
+    }
+    return el;
+  }
+
+  function writeGlassLayer(shell, patch) {
+    const el = ensureOverlayLayer(shell, GLASS_LAYER_ID);
+    if (!el) return null;
+    const cache = getOverlayCache();
+    if (cache.glassEl !== el) {
+      cache.glassEl = el;
+      cache.glassClip = null;
+      cache.glassDisplay = null;
+      cache.glassBgImage = null;
+      cache.glassBgColor = null;
+    }
+    if (patch.display !== undefined && cache.glassDisplay !== patch.display) {
+      el.style.display = patch.display;
+      cache.glassDisplay = patch.display;
+    }
+    if (patch.clipPath !== undefined && cache.glassClip !== patch.clipPath) {
+      el.style.clipPath = patch.clipPath;
+      cache.glassClip = patch.clipPath;
+    }
+    if (patch.backgroundImage !== undefined && cache.glassBgImage !== patch.backgroundImage) {
+      el.style.backgroundImage = patch.backgroundImage;
+      cache.glassBgImage = patch.backgroundImage;
+    }
+    if (patch.backgroundColor !== undefined && cache.glassBgColor !== patch.backgroundColor) {
+      el.style.backgroundColor = patch.backgroundColor;
+      cache.glassBgColor = patch.backgroundColor;
+    }
+    return el;
+  }
+
+  function writeHoleLayer(shell, patch) {
+    const el = ensureOverlayLayer(shell, HOLE_LAYER_ID);
+    if (!el) return null;
+    const cache = getOverlayCache();
+    if (cache.holeEl !== el) {
+      cache.holeEl = el;
+      cache.holeClip = null;
+      cache.holeDisplay = null;
+    }
+    if (patch.display !== undefined && cache.holeDisplay !== patch.display) {
+      el.style.display = patch.display;
+      cache.holeDisplay = patch.display;
+    }
+    if (patch.clipPath !== undefined && cache.holeClip !== patch.clipPath) {
+      el.style.clipPath = patch.clipPath;
+      cache.holeClip = patch.clipPath;
+    }
+    return el;
+  }
+
   // Pre-bake L-shaped header/sidebar glass blur once per theme/dimming change to avoid per-frame GPU backdrop readback
   function syncPrebakedGlass(wpUrl, overlayRgb, overlayAlpha, tintBg, blurStr) {
     const shell = document.querySelector('.agy-shell');
     if (!wpUrl) {
       window.__AGY_LAST_GLASS__ = null;
-      if (shell) shell.style.removeProperty('--agy-l-glass-bg');
+      const glassEl = document.getElementById(GLASS_LAYER_ID);
+      if (glassEl) {
+        const cache = getOverlayCache();
+        if (cache.glassEl !== glassEl) {
+          cache.glassEl = glassEl;
+          cache.glassDisplay = null;
+          cache.glassBgImage = null;
+          cache.glassBgColor = null;
+        }
+        if (cache.glassDisplay !== 'none') {
+          glassEl.style.display = 'none';
+          cache.glassDisplay = 'none';
+        }
+        if (cache.glassBgImage !== 'none') {
+          glassEl.style.backgroundImage = 'none';
+          cache.glassBgImage = 'none';
+        }
+        if (cache.glassBgColor !== '') {
+          glassEl.style.backgroundColor = '';
+          cache.glassBgColor = '';
+        }
+      }
       return;
     }
-    const key = `${wpUrl.slice(0, 128)}|${wpUrl.slice(-32)}|${wpUrl.length}|${overlayRgb}|${overlayAlpha.toFixed(3)}|${tintBg}|${blurStr}`;
+    const safeTint = tintBg || '';
+    const key = `${wpUrl.slice(0, 128)}|${wpUrl.slice(-32)}|${wpUrl.length}|${overlayRgb}|${overlayAlpha.toFixed(3)}|${safeTint}|${blurStr}`;
     window.__AGY_BLUR_CACHE__ = window.__AGY_BLUR_CACHE__ || {};
     const cached = window.__AGY_BLUR_CACHE__[key];
     if (cached) {
-      window.__AGY_LAST_GLASS__ = { key, url: cached };
-      if (shell) shell.style.setProperty('--agy-l-glass-bg', 'url("' + cached + '")');
+      window.__AGY_LAST_GLASS__ = { key, url: cached, tintBg: safeTint };
+      if (shell) {
+        writeGlassLayer(shell, {
+          display: '',
+          backgroundImage: 'url("' + cached + '")',
+          backgroundColor: safeTint,
+        });
+      }
       return;
     }
-    window.__AGY_LAST_GLASS__ = { key, url: null };
+    window.__AGY_LAST_GLASS__ = { key, url: null, tintBg: safeTint };
+    if (shell) {
+      writeGlassLayer(shell, {
+        display: '',
+        backgroundImage: 'none',
+        backgroundColor: safeTint,
+      });
+    }
     const img = new Image();
     if (/^https?:\/\//i.test(wpUrl)) img.crossOrigin = 'anonymous';
     img.onload = () => {
@@ -636,8 +759,8 @@
         ctx.filter = 'none';
         ctx.fillStyle = `rgba(${overlayRgb}, ${overlayAlpha})`;
         ctx.fillRect(0, 0, w, h);
-        if (tintBg) {
-          ctx.fillStyle = tintBg;
+        if (safeTint) {
+          ctx.fillStyle = safeTint;
           ctx.fillRect(0, 0, w, h);
         }
         const baked = canvas.toDataURL('image/webp', 0.85);
@@ -650,7 +773,13 @@
         if (window.__AGY_LAST_GLASS__ && window.__AGY_LAST_GLASS__.key === key) {
           window.__AGY_LAST_GLASS__.url = baked;
           const curShell = document.querySelector('.agy-shell');
-          if (curShell) curShell.style.setProperty('--agy-l-glass-bg', 'url("' + baked + '")');
+          if (curShell) {
+            writeGlassLayer(curShell, {
+              display: '',
+              backgroundImage: 'url("' + baked + '")',
+              backgroundColor: safeTint,
+            });
+          }
         }
       } catch (e) {}
     };
@@ -874,9 +1003,6 @@
         background-repeat: no-repeat !important;
         image-rendering: auto !important;
       }
-      .agy-shell .overflow-y-auto {
-        will-change: scroll-position;
-      }
       .agy-sheet,
       .agy-inset-shell,
       .browser-hole-opaque,
@@ -891,20 +1017,19 @@
         background-color: transparent !important;
         background-image: none !important;
       }
-      body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"]::after {
-        content: "";
+      #${HOLE_LAYER_ID} {
         position: absolute;
         inset: 0;
         z-index: 0;
         pointer-events: none;
+        contain: strict;
+        display: none;
         background-image: ${bgLayers};
         background-size: cover;
         background-position: ${bgPosition};
         background-repeat: no-repeat;
-        clip-path: var(--agy-hole-clip, none);
-        will-change: transform;
       }
-      body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] > :not([data-has-browser-hole="true"]):not([data-browser-hole]:not([data-browser-hole="false"])):not(.settings-modal-container),
+      body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] > :not([data-has-browser-hole="true"]):not([data-browser-hole]:not([data-browser-hole="false"])):not(.settings-modal-container):not(#${GLASS_LAYER_ID}):not(#${HOLE_LAYER_ID}),
       body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] .browser-hole-opaque:not([data-has-browser-hole="true"]),
       body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-pane-id]:not([data-has-browser-hole="true"]),
       body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-tiling-pane]:not([data-has-browser-hole="true"]),
@@ -941,17 +1066,16 @@
         background: transparent !important;
         background-image: none !important;
       }
-      body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"]::after {
-        content: "";
+      #${HOLE_LAYER_ID} {
         position: absolute;
         inset: 0;
         z-index: 0;
         pointer-events: none;
+        contain: strict;
+        display: none;
         background: rgb(${overlayRgb});
-        clip-path: var(--agy-hole-clip, none);
-        will-change: transform;
       }
-      body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] > :not([data-has-browser-hole="true"]):not([data-browser-hole]:not([data-browser-hole="false"])):not(.settings-modal-container),
+      body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] > :not([data-has-browser-hole="true"]):not([data-browser-hole]:not([data-browser-hole="false"])):not(.settings-modal-container):not(#${GLASS_LAYER_ID}):not(#${HOLE_LAYER_ID}),
       body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] .browser-hole-opaque:not([data-has-browser-hole="true"]),
       body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-pane-id]:not([data-has-browser-hole="true"]),
       body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-tiling-pane]:not([data-has-browser-hole="true"]),
@@ -1282,45 +1406,37 @@
       }
     `;
 
+    window.__AGY_HOLE_LAYER_ENABLED__ = !isFollowHost;
     const useUnifiedGlass = Boolean(!isFollowHost && st.wpEnabled && wpUrl && mainTheme.unifiedGlass);
-    if (useUnifiedGlass && typeof syncShellMetrics === 'function') {
-      syncShellMetrics();
-    }
     if (useUnifiedGlass) {
       const effectiveBlur = Number.isFinite(st.glassBlur) ? `${st.glassBlur}px` : (mainTheme.headerBlur || '3px');
       syncPrebakedGlass(wpUrl, overlayRgb, overlayAlpha, mainTheme.headerBg || '', effectiveBlur);
     } else {
       syncPrebakedGlass(null);
     }
+    if (isFollowHost) {
+      const staleHole = document.getElementById(HOLE_LAYER_ID);
+      if (staleHole) {
+        const cache = getOverlayCache();
+        if (cache.holeDisplay !== 'none') {
+          staleHole.style.display = 'none';
+          cache.holeDisplay = 'none';
+        }
+      }
+    }
+    if (typeof syncShellMetrics === 'function') {
+      syncShellMetrics();
+    }
 
     const sidePanelCss = st.wpEnabled ? `
-      ${useUnifiedGlass ? `
-      .agy-shell[data-agy-side-glass="1"]::before {
-        clip-path: polygon(
-          evenodd,
-          0 0,
-          100% 0,
-          100% var(--agy-hdr-h, 75px),
-          var(--agy-sidebar-w, 256px) var(--agy-hdr-h, 75px),
-          var(--agy-sidebar-w, 256px) 100%,
-          0 100%,
-          0 0,
-          var(--agy-side-l, 100%) var(--agy-side-t, 75px),
-          var(--agy-side-r, 100%) var(--agy-side-t, 75px),
-          var(--agy-side-r, 100%) var(--agy-side-b, 100%),
-          var(--agy-side-l, 100%) var(--agy-side-b, 100%),
-          var(--agy-side-l, 100%) var(--agy-side-t, 75px)
-        ) !important;
-      }
-      ` : ''}
-      body:not([data-has-browser-hole="true"]) .agy-shell [data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))) {
+      body:not([data-has-browser-hole="true"]) .agy-shell [data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not([data-agy-panel-hole="1"]) {
         background: ${mainTheme.aiCardBg || `rgba(${overlayRgb}, 0.72)`} !important;
         color: ${uiInk} !important;
         backdrop-filter: none !important;
         border-left: 1px solid ${mainTheme.aiCardBorder || (isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.14)')} !important;
         box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04) !important;
       }
-      body:not([data-has-browser-hole="true"]) .agy-shell [data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))) pre {
+      body:not([data-has-browser-hole="true"]) .agy-shell [data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not([data-agy-panel-hole="1"]) pre {
         background: ${preCodeBg} !important;
         border: 1px solid ${mainTheme.aiCardBorder || (isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.14)')} !important;
         border-radius: 10px !important;
@@ -1347,31 +1463,21 @@
         position: relative !important;
         z-index: 3 !important;
       }
-      .agy-shell > div:not(:first-of-type):not(#agy-fx-aurora) {
+      .agy-shell > div:not(:first-of-type):not(#agy-fx-aurora):not(#${GLASS_LAYER_ID}):not(#${HOLE_LAYER_ID}) {
         position: relative !important;
         z-index: 2 !important;
       }
-      .agy-shell::before {
-        content: "";
+      #${GLASS_LAYER_ID} {
         position: absolute;
         inset: 0;
         z-index: 1;
         pointer-events: none;
+        contain: strict;
         background-color: ${mainTheme.headerBg};
-        background-image: var(--agy-l-glass-bg, none);
         background-size: cover;
         background-position: ${bgPosition};
         background-repeat: no-repeat;
         backdrop-filter: none !important;
-        will-change: transform;
-        clip-path: polygon(
-          0 0,
-          100% 0,
-          100% var(--agy-hdr-h, 75px),
-          var(--agy-sidebar-w, 256px) var(--agy-hdr-h, 75px),
-          var(--agy-sidebar-w, 256px) 100%,
-          0 100%
-        );
       }
       .agy-shell [class*="@container/titlebar"] {
         background: transparent !important;
@@ -1517,14 +1623,14 @@
           background-image: none !important;
         }
         body:not([data-has-browser-hole="true"]) .agy-shell [data-main-content-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))),
-        body:not([data-has-browser-hole="true"]) .agy-shell [data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))),
+        body:not([data-has-browser-hole="true"]) .agy-shell [data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not([data-agy-panel-hole="1"]),
         body:not([data-has-browser-hole="true"]) .agy-shell .bg-sidebar:not(.surface-opaque):not([data-has-browser-hole="true"]),
         body:not([data-has-browser-hole="true"]) .agy-shell [data-main-content-header="true"]:not([data-has-browser-hole="true"]) {
           background: color-mix(in srgb, var(--background) ${veilPct}%, transparent) !important;
           background-image: none !important;
         }
         body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-main-content-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))),
-        body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))),
+        body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not([data-agy-panel-hole="1"]),
         body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] .bg-sidebar:not(.surface-opaque):not([data-has-browser-hole="true"]),
         body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-main-content-header="true"]:not([data-has-browser-hole="true"]) {
           background: color-mix(in srgb, var(--background) ${veilPct}%, transparent) !important;
@@ -1895,8 +2001,15 @@
     if (_AGY.mod.companion && typeof _AGY.mod.companion.destroy === 'function') {
       try { _AGY.mod.companion.destroy(); } catch (e) {}
     }
-    if (!keepDom && _AGY.mod.studio && typeof _AGY.mod.studio.destroy === 'function') {
-      try { _AGY.mod.studio.destroy(); } catch (e) {}
+    resetOverlayCache();
+    if (!keepDom) {
+      [GLASS_LAYER_ID, HOLE_LAYER_ID].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.remove();
+      });
+      if (_AGY.mod.studio && typeof _AGY.mod.studio.destroy === 'function') {
+        try { _AGY.mod.studio.destroy(); } catch (e) {}
+      }
     }
   }
 
@@ -1904,6 +2017,7 @@
     disposeRuntime();
     window.__AGY_LAST_GLASS__ = null;
     window.__AGY_LAST_WP_URL__ = '';
+    window.__AGY_HOLE_LAYER_ENABLED__ = true;
     window.__AGY_HOLE_EL__ = null;
     window.__AGY_SIDE_EL__ = null;
     window.__AGY_SIDE_WRAP_EL__ = null;
@@ -1911,6 +2025,8 @@
     [
       'antigravity-custom-theme-active',
       'agy-accent-vars',
+      GLASS_LAYER_ID,
+      HOLE_LAYER_ID,
       'agy-custom-theme-sidebar-btn',
       'agy-custom-theme-settings-btn',
       'agy-custom-theme-modal-backdrop',
@@ -1926,6 +2042,9 @@
     });
     document.querySelectorAll('[data-agy-working]').forEach((el) => {
       delete el.dataset.agyWorking;
+    });
+    document.querySelectorAll('[data-agy-panel-hole]').forEach((el) => {
+      delete el.dataset.agyPanelHole;
     });
     const shell = document.querySelector('.agy-shell');
     if (shell) {
@@ -2091,12 +2210,21 @@
     return cur && cur.parentElement === splitRoot ? cur : null;
   }
 
-  function clearSideGlass(shell) {
-    delete shell.dataset.agySideGlass;
-    shell.style.removeProperty('--agy-side-l');
-    shell.style.removeProperty('--agy-side-t');
-    shell.style.removeProperty('--agy-side-r');
-    shell.style.removeProperty('--agy-side-b');
+  function buildLGlassClip(sw, hdrBottom) {
+    return `polygon(0 0, 100% 0, 100% ${hdrBottom}px, ${sw}px ${hdrBottom}px, ${sw}px 100%, 0 100%)`;
+  }
+
+  function buildSideGlassClip(sw, hdrBottom, sl, stTop, sr, sb) {
+    return `polygon(evenodd, 0 0, 100% 0, 100% ${hdrBottom}px, ${sw}px ${hdrBottom}px, ${sw}px 100%, 0 100%, 0 0, ${sl}px ${stTop}px, ${sr}px ${stTop}px, ${sr}px ${sb}px, ${sl}px ${sb}px, ${sl}px ${stTop}px)`;
+  }
+
+  function syncFxHole(clipVal) {
+    const cache = getOverlayCache();
+    if (cache.fxHoleClip === clipVal) return;
+    cache.fxHoleClip = clipVal;
+    if (_AGY.mod.fx && typeof _AGY.mod.fx.syncHole === 'function') {
+      try { _AGY.mod.fx.syncHole(clipVal); } catch (e) {}
+    }
   }
 
   function syncShellMetrics() {
@@ -2108,11 +2236,26 @@
     const sw = sidebarPane ? Math.round(sidebarPane.getBoundingClientRect().width) : 0;
     const shellRect = shell.getBoundingClientRect();
     const hdrBottom = titleBar ? Math.round(titleBar.getBoundingClientRect().bottom - shellRect.top) : 35;
-    shell.style.setProperty('--agy-sidebar-w', sw + 'px');
-    shell.style.setProperty('--agy-hdr-h', hdrBottom + 'px');
+    const glassActive = Boolean(window.__AGY_LAST_GLASS__);
+    const holeLayerEnabled = window.__AGY_HOLE_LAYER_ENABLED__ !== false;
+    const baseGlassClip = buildLGlassClip(sw, hdrBottom);
 
     const hasHoleAttr = document.body.getAttribute('data-has-browser-hole') === 'true';
     const holeEl = hasHoleAttr ? shell.querySelector('[data-browser-hole]:not([data-browser-hole="false"])') : null;
+    const sideBody = shell.querySelector('[data-side-panel-body="true"]');
+
+    if (sideBody) {
+      const sideHasHole = Boolean(
+        (holeEl && typeof sideBody.contains === 'function' && sideBody.contains(holeEl)) ||
+        (hasHoleAttr && sideBody.querySelector('[data-browser-hole]:not([data-browser-hole="false"])'))
+      );
+      if (sideHasHole) {
+        if (sideBody.dataset.agyPanelHole !== '1') sideBody.dataset.agyPanelHole = '1';
+      } else if (sideBody.dataset.agyPanelHole) {
+        delete sideBody.dataset.agyPanelHole;
+      }
+    }
+
     if (holeEl) {
       if (window.__AGY_SHELL_RO__ && window.__AGY_HOLE_EL__ !== holeEl) {
         try { window.__AGY_SHELL_RO__.observe(holeEl); } catch (e) {}
@@ -2125,23 +2268,26 @@
         const r = Math.max(l, Math.round(hRect.right - shellRect.left));
         const b = Math.max(t, Math.round(hRect.bottom - shellRect.top));
         const clipVal = `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${l}px ${t}px, ${r}px ${t}px, ${r}px ${b}px, ${l}px ${b}px, ${l}px ${t}px)`;
-        shell.style.setProperty('--agy-hole-clip', clipVal);
-        shell.dataset.agyHoleActive = '1';
-        clearSideGlass(shell);
-        if (_AGY.mod.fx && typeof _AGY.mod.fx.syncHole === 'function') {
-          try { _AGY.mod.fx.syncHole(clipVal); } catch (e) {}
+        if (shell.dataset.agyHoleActive !== '1') shell.dataset.agyHoleActive = '1';
+        if (holeLayerEnabled) {
+          writeHoleLayer(shell, { display: 'block', clipPath: clipVal });
         }
+        if (glassActive) {
+          writeGlassLayer(shell, { display: '', clipPath: baseGlassClip });
+        }
+        syncFxHole(clipVal);
         return;
       }
     }
-    window.__AGY_HOLE_EL__ = null;
-    delete shell.dataset.agyHoleActive;
-    shell.style.removeProperty('--agy-hole-clip');
-    if (_AGY.mod.fx && typeof _AGY.mod.fx.syncHole === 'function') {
-      try { _AGY.mod.fx.syncHole('none'); } catch (e) {}
-    }
 
-    const sideBody = shell.querySelector('[data-side-panel-body="true"]');
+    window.__AGY_HOLE_EL__ = null;
+    if (shell.dataset.agyHoleActive) delete shell.dataset.agyHoleActive;
+    if (holeLayerEnabled) {
+      writeHoleLayer(shell, { display: 'none', clipPath: 'none' });
+    }
+    syncFxHole('none');
+
+    let finalGlassClip = baseGlassClip;
     if (sideBody) {
       const sideClipWrap = getSideClipWrap(sideBody);
       if (window.__AGY_SHELL_RO__ && window.__AGY_SIDE_EL__ !== sideBody) {
@@ -2161,40 +2307,39 @@
         }
         window.__AGY_SIDE_WRAP_EL__ = sideClipWrap;
       }
-      const sideOpenHost = sideBody.closest('[data-side-panel-open], [data-aux-pane-open]');
-      const sideHiddenByAttr = Boolean(
-        sideOpenHost &&
-        sideOpenHost.getAttribute('data-side-panel-open') === 'false' &&
-        sideOpenHost.getAttribute('data-aux-pane-open') === 'false'
-      );
-      const sideVisible = getComputedStyle(sideBody).visibility !== 'hidden';
-      const wrapRect = sideClipWrap ? sideClipWrap.getBoundingClientRect() : null;
-      const sRect = sideBody.getBoundingClientRect();
-      const hasContent = sideBody.children.length > 0;
-      const wrapOpen = wrapRect ? wrapRect.width > 24 : !sideHiddenByAttr;
-
-      if (hasContent && sideVisible && wrapOpen && sRect.width > 24 && sRect.height > 24) {
-        const visLeft = wrapRect ? Math.max(sRect.left, wrapRect.left) : sRect.left;
-        const visRight = wrapRect ? Math.min(sRect.right, wrapRect.right) : sRect.right;
-        const visTop = wrapRect ? Math.max(sRect.top, wrapRect.top) : sRect.top;
-        const visBottom = wrapRect ? Math.min(sRect.bottom, wrapRect.bottom) : sRect.bottom;
-        if (visLeft < shellRect.right - 8 && visRight > shellRect.left + 8) {
-          const sl = Math.max(sw, Math.round(visLeft - shellRect.left));
-          const stTop = Math.max(hdrBottom, Math.round(visTop - shellRect.top));
-          const sr = Math.min(Math.round(shellRect.width), Math.max(sl, Math.round(visRight - shellRect.left)));
-          const sb = Math.min(Math.round(shellRect.height), Math.max(stTop, Math.round(visBottom - shellRect.top)));
-          if (sr - sl > 20 && sb - stTop > 20) {
-            shell.style.setProperty('--agy-side-l', sl + 'px');
-            shell.style.setProperty('--agy-side-t', stTop + 'px');
-            shell.style.setProperty('--agy-side-r', sr + 'px');
-            shell.style.setProperty('--agy-side-b', sb + 'px');
-            shell.dataset.agySideGlass = '1';
-            return;
+      if (glassActive && sideBody.children.length > 0) {
+        const sideOpenHost = sideBody.closest('[data-side-panel-open], [data-aux-pane-open]');
+        const sideHiddenByAttr = Boolean(
+          sideOpenHost &&
+          sideOpenHost.getAttribute('data-side-panel-open') === 'false' &&
+          sideOpenHost.getAttribute('data-aux-pane-open') === 'false'
+        );
+        const wrapRect = sideClipWrap ? sideClipWrap.getBoundingClientRect() : null;
+        const wrapOpen = wrapRect ? wrapRect.width > 24 : !sideHiddenByAttr;
+        if (wrapOpen && getComputedStyle(sideBody).visibility !== 'hidden') {
+          const sRect = sideBody.getBoundingClientRect();
+          if (sRect.width > 24 && sRect.height > 24) {
+            const visLeft = wrapRect ? Math.max(sRect.left, wrapRect.left) : sRect.left;
+            const visRight = wrapRect ? Math.min(sRect.right, wrapRect.right) : sRect.right;
+            const visTop = wrapRect ? Math.max(sRect.top, wrapRect.top) : sRect.top;
+            const visBottom = wrapRect ? Math.min(sRect.bottom, wrapRect.bottom) : sRect.bottom;
+            if (visLeft < shellRect.right - 8 && visRight > shellRect.left + 8) {
+              const sl = Math.max(sw, Math.round(visLeft - shellRect.left));
+              const stTop = Math.max(hdrBottom, Math.round(visTop - shellRect.top));
+              const sr = Math.min(Math.round(shellRect.width), Math.max(sl, Math.round(visRight - shellRect.left)));
+              const sb = Math.min(Math.round(shellRect.height), Math.max(stTop, Math.round(visBottom - shellRect.top)));
+              if (sr - sl > 20 && sb - stTop > 20) {
+                finalGlassClip = buildSideGlassClip(sw, hdrBottom, sl, stTop, sr, sb);
+              }
+            }
           }
         }
       }
     }
-    clearSideGlass(shell);
+
+    if (glassActive) {
+      writeGlassLayer(shell, { display: '', clipPath: finalGlassClip });
+    }
   }
 
   function hookShellMetrics(forceSync = false) {
@@ -2217,11 +2362,16 @@
     if (window.__AGY_LAST_WP_URL__) {
       syncShellWallpaperVar(shell, window.__AGY_LAST_WP_URL__);
     }
-    if (window.__AGY_LAST_GLASS__ && window.__AGY_LAST_GLASS__.url && !shell.style.getPropertyValue('--agy-l-glass-bg')) {
-      shell.style.setProperty('--agy-l-glass-bg', 'url("' + window.__AGY_LAST_GLASS__.url + '")');
+    if (window.__AGY_LAST_GLASS__) {
+      const g = window.__AGY_LAST_GLASS__;
+      writeGlassLayer(shell, {
+        display: '',
+        backgroundColor: g.tintBg || '',
+        backgroundImage: g.url ? 'url("' + g.url + '")' : 'none',
+      });
     }
     if (!window.__AGY_SHELL_RO__ && typeof ResizeObserver !== 'undefined') {
-      const ro = new ResizeObserver(syncShellMetrics);
+      const ro = new ResizeObserver(scheduleShellSync);
       ro.observe(shell);
       window.__AGY_SHELL_RO__ = ro;
       needsSync = true;
@@ -2295,8 +2445,17 @@
         continue;
       }
       if (m.type === 'childList') {
+        if (attrChanged || relevantChildChange || !sidebarBtnExists) {
+          relevantChildChange = true;
+          continue;
+        }
         const t = m.target;
-        if (sidebarBtnExists && t && t.nodeType === 1 && t.closest && t.closest('[data-testid="agent-response"]')) {
+        if (
+          t &&
+          t.nodeType === 1 &&
+          t.closest &&
+          t.closest('[data-testid="agent-response"], [data-side-panel-body="true"], [data-testid="sidecar-iframe-slot"]')
+        ) {
           continue;
         }
         relevantChildChange = true;
@@ -2402,10 +2561,19 @@
 
     document.querySelectorAll('[data-agy-scroll-bound]').forEach((el) => delete el.dataset.agyScrollBound);
     document.querySelectorAll('[data-agy-tbo-mounted]').forEach((el) => delete el.dataset.agyTboMounted);
-    ['agy-custom-theme-modal-backdrop', 'agy-custom-theme-modal-dialog', 'agy-custom-theme-sidebar-btn', 'agy-custom-theme-settings-btn'].forEach((id) => {
+    document.querySelectorAll('[data-agy-panel-hole]').forEach((el) => delete el.dataset.agyPanelHole);
+    resetOverlayCache();
+    [GLASS_LAYER_ID, HOLE_LAYER_ID, 'agy-custom-theme-modal-backdrop', 'agy-custom-theme-modal-dialog', 'agy-custom-theme-sidebar-btn', 'agy-custom-theme-settings-btn'].forEach((id) => {
       const stale = document.getElementById(id);
       if (stale) stale.remove();
     });
+    const staleShell = document.querySelector('.agy-shell');
+    if (staleShell) {
+      delete staleShell.dataset.agySideGlass;
+      ['--agy-hole-clip', '--agy-l-glass-bg', '--agy-sidebar-w', '--agy-hdr-h', '--agy-side-l', '--agy-side-t', '--agy-side-r', '--agy-side-b'].forEach((prop) => {
+        staleShell.style.removeProperty(prop);
+      });
+    }
 
     window.__AGY_HOLE_EL__ = null;
     window.__AGY_SIDE_EL__ = null;
