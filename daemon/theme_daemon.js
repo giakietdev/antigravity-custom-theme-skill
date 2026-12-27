@@ -2,12 +2,14 @@
 'use strict';
 
 /**
- * Antigravity Custom Theme Daemon v2.1 (Windows / macOS / Linux)
+ * Antigravity Custom Theme Daemon v3.0 (Windows / macOS / Linux)
  * - Connects to Antigravity CDP (DevToolsActivePort), injects dist/theme_payload.js,
+ *   lazy-loads dist/studio_payload.js on demand via CDP binding agyLoadStudio,
  *   persists user theme preferences in theme_config.json, and hot-reloads on rebuild.
  * - Serves local user-uploaded media (mp4/webm/webp/gif/png/jpg) from <repo>/user_media/,
- *   de-inlined preset assets from <repo>/themes/assets/, and read-only Anime Chibi companion
- *   assets from <repo>/assets/ over a loopback-only (127.0.0.1:0) tokenized HTTP Range server.
+ *   de-inlined preset assets from <repo>/themes/assets/, read-only Anime Chibi companion
+ *   assets from <repo>/assets/, and locked Native /theme plugin CRUD routes over a
+ *   loopback-only (127.0.0.1:0) tokenized HTTP Range server.
  */
 
 const crypto = require('crypto');
@@ -17,12 +19,22 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { filterCandidateTargets, WORKBENCH_VERIFY_EXPR } = require('../scripts/cdp_targets');
+const {
+    DEFAULT_PLUGIN_DIR,
+    DEFAULT_PLUGIN_DIR_NAME,
+    MAX_SVG_BYTES,
+    MAX_RASTER_BYTES,
+    createPluginStore,
+    isValidThemeId,
+    validateAssetFilename,
+} = require('../scripts/native_theme_compiler');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PID_FILE = path.join(ROOT_DIR, 'daemon.pid');
 const CONFIG_FILE = process.env.AGY_CONFIG_PATH || path.join(ROOT_DIR, 'theme_config.json');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 const PAYLOAD_PATH = path.join(DIST_DIR, 'theme_payload.js');
+const STUDIO_PAYLOAD_PATH = path.join(DIST_DIR, 'studio_payload.js');
 const MEDIA_DIR = path.join(ROOT_DIR, 'user_media');
 const ASSETS_DIR = path.join(ROOT_DIR, 'assets');
 const THEME_ASSETS_DIR = path.join(ROOT_DIR, 'themes', 'assets');
@@ -31,7 +43,10 @@ const DEFAULT_CONFIG = {};
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB hard cap
 const MAX_CONFIG_BYTES = 4 * 1024 * 1024; // 4 MB hard cap on agySaveThemeConfig payload
+const MAX_NATIVE_THEME_BODY_BYTES = 256 * 1024; // 256 KiB hard cap on PUT /native-themes/:id JSON
 const REJECTED_TARGET_TTL_MS = 30_000;
+const ALLOWED_STUDIO_ACTIONS = new Set(['open', 'toggle']);
+const ALLOWED_STUDIO_TABS = new Set(['native', 'appearance', 'fx', 'companion']);
 const SAFE_FILENAME_RE = /^[a-zA-Z0-9._-]{1,120}$/;
 const SAFE_ASSET_SUBPATH_RE = /^companions\/[a-z0-9_-]{1,40}\/[a-z0-9_-]{1,40}\.(webp|png|gif)$/;
 const SAFE_THEME_ASSET_RE = /^[a-zA-Z0-9._-]{1,120}\.(webp|png|jpg|jpeg|gif|avif|svg)$/;
@@ -166,7 +181,7 @@ function applyCorsHeaders(req, res, isOriginAllowed) {
         : (o) => LOOPBACK_127_ORIGIN_RE.test(o);
     if (checker(origin)) {
         res.setHeader('Access-Control-Allow-Origin', origin);
-        res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, DELETE, OPTIONS');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, DELETE, OPTIONS');
         res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Agy-Token');
         res.setHeader('Access-Control-Max-Age', '600');
         return true;
@@ -233,15 +248,82 @@ function parseByteRange(rangeHeader, totalSize) {
     return { start, end: Math.min(end, totalSize - 1) };
 }
 
+function readRequestBody(req, maxBytes, cb) {
+    const declaredLen = parseInt(String(req.headers['content-length'] || ''), 10);
+    if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+        req.resume();
+        cb({ statusCode: 413, error: 'Payload too large' }, null);
+        return;
+    }
+    const chunks = [];
+    let total = 0;
+    let finished = false;
+    const done = (err, buf) => {
+        if (finished) return;
+        finished = true;
+        cb(err, buf);
+    };
+    req.on('data', (chunk) => {
+        if (finished) return;
+        total += chunk.length;
+        if (total > maxBytes) {
+            req.pause();
+            done({ statusCode: 413, error: 'Payload too large' }, null);
+            return;
+        }
+        chunks.push(chunk);
+    });
+    req.on('aborted', () => done({ statusCode: 400, error: 'Request aborted' }, null));
+    req.on('error', () => done({ statusCode: 400, error: 'Request stream error' }, null));
+    req.on('end', () => done(null, Buffer.concat(chunks)));
+}
+
+function sendStoreError(res, err, fallbackStatus = 500) {
+    const status = err && Number.isInteger(err.statusCode) ? err.statusCode : fallbackStatus;
+    sendJson(res, status, {
+        ok: false,
+        error: (err && err.message) || 'Internal error',
+        code: (err && err.code) || undefined,
+    });
+}
+
+function parseStudioLoadRequest(rawPayload) {
+    let action = 'open';
+    let tab = null;
+    if (typeof rawPayload === 'string' && rawPayload.trim() && Buffer.byteLength(rawPayload, 'utf8') <= 4096) {
+        try {
+            const parsed = JSON.parse(rawPayload);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                if (typeof parsed.action === 'string' && ALLOWED_STUDIO_ACTIONS.has(parsed.action)) {
+                    action = parsed.action;
+                }
+                if (typeof parsed.tab === 'string' && ALLOWED_STUDIO_TABS.has(parsed.tab)) {
+                    tab = parsed.tab;
+                }
+            }
+        } catch (_) {}
+    }
+    return { action, tab };
+}
+
+function buildStudioInvokeExpr(action, tab) {
+    const safeAction = ALLOWED_STUDIO_ACTIONS.has(action) ? action : 'open';
+    const safeTabArg = typeof tab === 'string' && ALLOWED_STUDIO_TABS.has(tab) ? JSON.stringify(tab) : '';
+    return `(() => { const r = window.__AGY_RUNTIME__; if (r && r.mod && r.mod.studio && typeof r.mod.studio.${safeAction} === 'function') { r.mod.studio.${safeAction}(${safeTabArg}); } })()`;
+}
+
 /**
- * Create the loopback-only tokenized HTTP media server (not yet listening).
+ * Create the loopback-only tokenized HTTP media & Native /theme CRUD server (not yet listening).
  * Supports GET/HEAD with HTTP 206 Range, POST /upload (<=50 MB), DELETE /media/<name>,
- * and read-only GET/HEAD /assets/companions/<pack>/<pose>.(webp|png|gif).
+ * read-only GET/HEAD /assets/companions/<pack>/<pose>.(webp|png|gif),
+ * and locked Native /theme plugin CRUD under /native-themes/*.
  */
 function createMediaServer(mediaDir = MEDIA_DIR, options = {}) {
     const resolvedMediaDir = path.resolve(mediaDir);
     const resolvedAssetsDir = path.resolve(options.assetsDir || ASSETS_DIR);
     const resolvedThemeAssetsDir = path.resolve(options.themeAssetsDir || THEME_ASSETS_DIR);
+    // Hard-locked plugin directory (never derived from HTTP request input)
+    const nativeStore = createPluginStore(options.nativePluginDir || DEFAULT_PLUGIN_DIR);
     const token = options.token || crypto.randomBytes(24).toString('hex');
     const maxUploadBytes = Number.isFinite(options.maxUploadBytes) ? options.maxUploadBytes : MAX_UPLOAD_BYTES;
     const logger = typeof options.log === 'function' ? options.log : () => {};
@@ -699,6 +781,185 @@ function createMediaServer(mediaDir = MEDIA_DIR, options = {}) {
             return;
         }
 
+        // Native /theme Plugin CRUD (locked to single plugin directory; never touches config.json)
+        // GET /native-themes
+        if (rawPath === '/native-themes') {
+            if (req.method !== 'GET') {
+                res.setHeader('Allow', 'GET');
+                sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+                return;
+            }
+            try {
+                const listing = nativeStore.listThemes();
+                sendJson(res, 200, { ok: true, ...listing });
+            } catch (err) {
+                sendStoreError(res, err);
+            }
+            return;
+        }
+
+        // POST /native-themes/assets?name=<safe>
+        if (rawPath === '/native-themes/assets') {
+            if (req.method !== 'POST') {
+                res.setHeader('Allow', 'POST');
+                sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+                return;
+            }
+            const rawName = params.get('name') || '';
+            if (hasRawTraversal(rawName)) {
+                sendJson(res, 400, { ok: false, error: 'Invalid asset filename' });
+                return;
+            }
+            let fileInfo;
+            try {
+                fileInfo = validateAssetFilename(rawName);
+            } catch (err) {
+                sendStoreError(res, err, 400);
+                return;
+            }
+            const capBytes = fileInfo.ext === '.svg' ? MAX_SVG_BYTES : MAX_RASTER_BYTES;
+            readRequestBody(req, capBytes, (readErr, buf) => {
+                if (readErr) {
+                    sendJson(res, readErr.statusCode || 400, { ok: false, error: readErr.error });
+                    return;
+                }
+                try {
+                    const saved = nativeStore.saveAsset(fileInfo.filename, buf);
+                    sendJson(res, 200, {
+                        ...saved,
+                        url: `/native-themes/assets/${encodeURIComponent(saved.filename)}`,
+                    });
+                } catch (err) {
+                    sendStoreError(res, err, 400);
+                }
+            });
+            return;
+        }
+
+        // GET / HEAD /native-themes/assets/<filename>
+        if (rawPath.startsWith('/native-themes/assets/')) {
+            if (req.method !== 'GET' && req.method !== 'HEAD') {
+                res.setHeader('Allow', 'GET, HEAD');
+                sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+                return;
+            }
+            const rawSeg = rawPath.slice('/native-themes/assets/'.length);
+            if (!rawSeg || rawSeg.includes('/')) {
+                sendJson(res, 400, { ok: false, error: 'Invalid asset filename' });
+                return;
+            }
+            let filename;
+            try {
+                filename = decodeURIComponent(rawSeg);
+            } catch (_) {
+                sendJson(res, 400, { ok: false, error: 'Malformed asset filename' });
+                return;
+            }
+            if (hasRawTraversal(filename)) {
+                sendJson(res, 400, { ok: false, error: 'Invalid asset filename' });
+                return;
+            }
+            let assetInfo;
+            try {
+                assetInfo = nativeStore.getAssetInfo(filename);
+            } catch (err) {
+                sendStoreError(res, err, 404);
+                return;
+            }
+            const headers = {
+                'Content-Type': assetInfo.contentType,
+                'Content-Length': assetInfo.size,
+                'Cache-Control': 'private, max-age=3600',
+                'X-Content-Type-Options': 'nosniff',
+            };
+            if (assetInfo.isSvg) {
+                headers['Content-Security-Policy'] = 'sandbox';
+            }
+            res.writeHead(200, headers);
+            if (req.method === 'HEAD') {
+                res.end();
+                return;
+            }
+            const stream = fs.createReadStream(assetInfo.filePath);
+            stream.on('error', () => {
+                if (!res.headersSent) res.writeHead(500);
+                res.end();
+            });
+            stream.pipe(res);
+            return;
+        }
+
+        // GET / PUT / DELETE /native-themes/:id
+        if (rawPath.startsWith('/native-themes/')) {
+            const rawSeg = rawPath.slice('/native-themes/'.length);
+            if (!rawSeg || rawSeg.includes('/')) {
+                sendJson(res, 400, { ok: false, error: 'Invalid theme id' });
+                return;
+            }
+            let themeId;
+            try {
+                themeId = decodeURIComponent(rawSeg);
+            } catch (_) {
+                sendJson(res, 400, { ok: false, error: 'Malformed theme id' });
+                return;
+            }
+            if (!isValidThemeId(themeId)) {
+                sendJson(res, 400, { ok: false, error: 'Invalid theme id' });
+                return;
+            }
+
+            if (req.method === 'GET') {
+                try {
+                    const data = nativeStore.getTheme(themeId);
+                    sendJson(res, 200, data);
+                } catch (err) {
+                    sendStoreError(res, err, 404);
+                }
+                return;
+            }
+
+            if (req.method === 'PUT') {
+                readRequestBody(req, MAX_NATIVE_THEME_BODY_BYTES, (readErr, buf) => {
+                    if (readErr) {
+                        sendJson(res, readErr.statusCode || 400, { ok: false, error: readErr.error });
+                        return;
+                    }
+                    let parsed;
+                    try {
+                        parsed = JSON.parse(buf.toString('utf8'));
+                    } catch (_) {
+                        sendJson(res, 400, { ok: false, error: 'Invalid JSON body' });
+                        return;
+                    }
+                    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                        sendJson(res, 400, { ok: false, error: 'Theme payload must be a JSON object' });
+                        return;
+                    }
+                    try {
+                        const saved = nativeStore.saveTheme(themeId, parsed);
+                        sendJson(res, 200, saved);
+                    } catch (err) {
+                        sendStoreError(res, err, 400);
+                    }
+                });
+                return;
+            }
+
+            if (req.method === 'DELETE') {
+                try {
+                    const removed = nativeStore.deleteTheme(themeId);
+                    sendJson(res, 200, removed);
+                } catch (err) {
+                    sendStoreError(res, err, 404);
+                }
+                return;
+            }
+
+            res.setHeader('Allow', 'GET, PUT, DELETE');
+            sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+            return;
+        }
+
         sendJson(res, 404, { ok: false, error: 'Not found' });
     });
 
@@ -708,6 +969,7 @@ function createMediaServer(mediaDir = MEDIA_DIR, options = {}) {
         mediaDir: resolvedMediaDir,
         assetsDir: resolvedAssetsDir,
         themeAssetsDir: resolvedThemeAssetsDir,
+        nativePluginDir: nativeStore.pluginDir,
     };
 }
 
@@ -719,6 +981,7 @@ function startMediaServer(mediaDir = MEDIA_DIR, options = {}) {
             mediaDir: resolvedDir,
             assetsDir: resolvedAssetsDir,
             themeAssetsDir: resolvedThemeAssetsDir,
+            nativePluginDir,
         } = createMediaServer(mediaDir, options);
         server.once('error', reject);
         server.listen(0, '127.0.0.1', () => {
@@ -734,6 +997,7 @@ function startMediaServer(mediaDir = MEDIA_DIR, options = {}) {
                 mediaDir: resolvedDir,
                 assetsDir: resolvedAssetsDir,
                 themeAssetsDir: resolvedThemeAssetsDir,
+                nativePluginDir,
             });
         });
     });
@@ -1044,7 +1308,14 @@ function buildInjectedSource() {
 
     const cfgJson = JSON.stringify(readConfig());
     const mediaApiJson = JSON.stringify(
-        mediaApiInfo ? { baseUrl: mediaApiInfo.baseUrl, token: mediaApiInfo.token } : null
+        mediaApiInfo
+            ? {
+                  baseUrl: mediaApiInfo.baseUrl,
+                  token: mediaApiInfo.token,
+                  nativePluginApi: true,
+                  pluginDirName: DEFAULT_PLUGIN_DIR_NAME,
+              }
+            : null
     );
     const payloadCode = fs.readFileSync(PAYLOAD_PATH, 'utf8');
     return `window.__AGY_INITIAL_CONFIG__ = ${cfgJson};\nwindow.__AGY_MEDIA_API__ = ${mediaApiJson};\n${payloadCode}`;
@@ -1089,6 +1360,7 @@ const verifiedWorkbenchOrigins = new Set();
 const rejectedTargets = new Map();
 let lastPort = null;
 let reloadTimer = null;
+let studioReloadTimer = null;
 
 function recomputeVerifiedOrigins() {
     verifiedWorkbenchOrigins.clear();
@@ -1158,6 +1430,36 @@ function createSession(target) {
         } catch (_) {}
     };
 
+    session.injectStudio = async ({ openAction = null, tab = null, onlyIfLoaded = false } = {}) => {
+        if (!session.verified) return;
+        if (!fs.existsSync(STUDIO_PAYLOAD_PATH)) {
+            log(`Studio payload not built yet (${STUDIO_PAYLOAD_PATH}). Run: node scripts/build_payload.mjs`);
+            return;
+        }
+        try {
+            if (onlyIfLoaded) {
+                const loadedRes = await send('Runtime.evaluate', {
+                    expression: 'Boolean(window.__AGY_STUDIO_LOADED__)',
+                    returnByValue: true,
+                    awaitPromise: false,
+                });
+                if (!(loadedRes && loadedRes.result && loadedRes.result.value === true)) {
+                    return;
+                }
+            }
+            const studioSrc = fs.readFileSync(STUDIO_PAYLOAD_PATH, 'utf8');
+            await send('Runtime.evaluate', { expression: studioSrc, awaitPromise: false });
+            if (openAction) {
+                await send('Runtime.evaluate', {
+                    expression: buildStudioInvokeExpr(openAction, tab),
+                    awaitPromise: false,
+                });
+            }
+        } catch (err) {
+            log(`Studio injection error for ${target.id}: ${err.message}`);
+        }
+    };
+
     session.syncConfig = async (merged) => {
         if (!session.verified) return;
         const src = buildInjectedSource();
@@ -1214,6 +1516,13 @@ function createSession(target) {
             return;
         }
 
+        if (msg.method === 'Runtime.bindingCalled' && msg.params && msg.params.name === 'agyLoadStudio') {
+            if (!session.verified) return;
+            const req = parseStudioLoadRequest(msg.params.payload);
+            await session.injectStudio({ openAction: req.action, tab: req.tab, onlyIfLoaded: false });
+            return;
+        }
+
         if (msg.method === 'Page.frameNavigated' && msg.params && msg.params.frame && !msg.params.frame.parentId) {
             const check = await verifyWorkbench();
             if (!check || !check.ok) {
@@ -1258,6 +1567,9 @@ function createSession(target) {
 
             try {
                 await send('Runtime.addBinding', { name: 'agySaveThemeConfig' });
+            } catch (_) {}
+            try {
+                await send('Runtime.addBinding', { name: 'agyLoadStudio' });
             } catch (_) {}
 
             const src = buildInjectedSource();
@@ -1359,14 +1671,25 @@ function watchPayload() {
             fs.mkdirSync(DIST_DIR, { recursive: true });
         }
         fs.watch(DIST_DIR, (_eventType, filename) => {
-            if (filename && filename !== 'theme_payload.js') return;
-            clearTimeout(reloadTimer);
-            reloadTimer = setTimeout(() => {
-                log('Detected dist/theme_payload.js update; hot-reloading attached pages.');
-                for (const s of sessions.values()) {
-                    if (s.verified) s.reinject();
-                }
-            }, 250);
+            if (filename && filename !== 'theme_payload.js' && filename !== 'studio_payload.js') return;
+            if (!filename || filename === 'theme_payload.js') {
+                clearTimeout(reloadTimer);
+                reloadTimer = setTimeout(() => {
+                    log('Detected dist/theme_payload.js update; hot-reloading attached pages.');
+                    for (const s of sessions.values()) {
+                        if (s.verified) s.reinject();
+                    }
+                }, 250);
+            }
+            if (!filename || filename === 'studio_payload.js') {
+                clearTimeout(studioReloadTimer);
+                studioReloadTimer = setTimeout(() => {
+                    log('Detected dist/studio_payload.js update; hot-reloading loaded studio pages.');
+                    for (const s of sessions.values()) {
+                        if (s.verified) s.injectStudio({ onlyIfLoaded: true });
+                    }
+                }, 320);
+            }
         });
     } catch (err) {
         log(`fs.watch skipped: ${err.message}`);
@@ -1377,6 +1700,7 @@ function shutdown(signal) {
     log(`Shutting down on ${signal}.`);
     if (scanTimer) clearTimeout(scanTimer);
     if (reloadTimer) clearTimeout(reloadTimer);
+    if (studioReloadTimer) clearTimeout(studioReloadTimer);
     for (const s of sessions.values()) {
         try {
             s.ws.close();
@@ -1449,15 +1773,21 @@ module.exports = {
     resolveLockEndpoint,
     acquireInstanceLock,
     probeLockOwner,
+    parseStudioLoadRequest,
+    buildStudioInvokeExpr,
     ASSETS_DIR,
     THEME_ASSETS_DIR,
+    STUDIO_PAYLOAD_PATH,
     SAFE_ASSET_SUBPATH_RE,
     SAFE_THEME_ASSET_RE,
     MEDIA_MIME_MAP,
     THEME_ASSET_MIME_MAP,
     MAX_UPLOAD_BYTES,
     MAX_CONFIG_BYTES,
+    MAX_NATIVE_THEME_BODY_BYTES,
     ALLOWED_CONFIG_KEYS,
+    ALLOWED_STUDIO_ACTIONS,
+    ALLOWED_STUDIO_TABS,
 };
 
 if (require.main === module) {
