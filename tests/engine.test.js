@@ -1522,6 +1522,195 @@ describe('v3.0 Phase 2 — Native /theme Visual Editor, 4th Studio Tab, XSS Guar
         assert.ok(enKeys.includes('studio.tab.native'));
         assert.ok(enKeys.filter((k) => k.startsWith('native.')).length >= 50);
     });
+
+    it('[P1-05b/c][P1-06][P1-07][P1-08][P1-09][P1-10b][P2-01][P2-03b][P2-04] Audit Cấp 1 Studio & Native Editor Red-Team regressions', async () => {
+        const themesJson = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'themes', 'themes.json'), 'utf8'));
+        const env = setupStudioEnv({
+            themes: themesJson,
+            rootVars: {
+                '--background': '#101828',
+                '--foreground': '#f8fafc',
+                '--primary': '#22d3ee',
+                'color-scheme': 'dark',
+            },
+        });
+        const { AGY, document, windowObj } = env;
+        const ne = AGY.mod.nativeEditor;
+        const pal = AGY.mod.palette;
+
+        // [P1-05b] Client-side disambiguateLabel & toCleanNativeThemeObj disambiguate all 17 reserved labels
+        for (const lbl of ne.RESERVED_LABELS) {
+            const cleaned = ne.toCleanNativeThemeObj({ id: 'test-res', label: lbl, mode: 'dark', seeds: { background: '#0b1020' } });
+            assert.equal(ne.isReservedLabel(cleaned.label), false, `Expected "${lbl}" to be disambiguated`);
+            assert.ok(cleaned.label.endsWith('(Studio)'));
+        }
+
+        // [P1-06] resolveEffectiveMode handles 'pair' with light background consistently across all 5 functions
+        assert.equal(ne.resolveEffectiveMode('pair', '#f8fafc'), 'light');
+        assert.equal(ne.resolveEffectiveMode('pair', '#0b1020'), 'dark');
+        const lightPair = ne.setDraft({
+            id: 'light-pair',
+            label: 'Light Pair',
+            mode: 'pair',
+            seeds: { background: '#f8fafc', foreground: '#cbd5e1', primary: '#2563eb' },
+        });
+        const fixedLightPair = ne.autoFixDraftContrast(lightPair);
+        assert.ok(pal.contrastRatio(pal.toRgbaTuple(fixedLightPair.seeds.foreground), pal.toRgbaTuple('#f8fafc')) >= 4.5);
+        assert.ok(pal.relLuminance(pal.toRgbaTuple(fixedLightPair.seeds.foreground)) < 0.35, 'Light pair foreground must darken, not lighten');
+        ne.harmonizeDraftSyntax(fixedLightPair);
+        assert.ok(pal.relLuminance(pal.toRgbaTuple(fixedLightPair.syntax.keyword)) < 0.45, 'Light pair syntax must harmonize for light bg');
+        const lightPairPack = ne.draftToAgyThemePack(fixedLightPair);
+        assert.equal(lightPairPack.nativeTheme.mode, 'light');
+        assert.equal(lightPairPack.config.customPalette.isLight, true);
+        const lightPairCss = ne.buildPreviewCss(fixedLightPair);
+        assert.ok(lightPairCss.includes('color-scheme: light;'), 'Light pair preview CSS must emit color-scheme: light');
+
+        // [P1-07] Dynamic c.onPrimary meets WCAG AA >= 4.5:1 across all presets including Porcelain Daylight & Matcha Zen
+        for (const [presetName, cfg] of Object.entries(themesJson)) {
+            const c = AGY.mod.studio.getPaletteColors(Boolean(cfg.isLight), cfg);
+            const cr = pal.contrastRatio(pal.toRgbaTuple(c.onPrimary), pal.toRgbaTuple(cfg.primary));
+            assert.ok(cr >= 4.5, `Preset "${presetName}" onPrimary (${c.onPrimary} on ${cfg.primary}) failed WCAG AA: ${cr.toFixed(2)}:1`);
+        }
+        const porcC = AGY.mod.studio.getPaletteColors(true, themesJson['Porcelain Daylight']);
+        const matchaC = AGY.mod.studio.getPaletteColors(true, themesJson['Matcha Zen']);
+        assert.equal(porcC.onPrimary, '#ffffff');
+        assert.equal(matchaC.onPrimary, '#ffffff');
+
+        // [P1-08] Client buildPairedThemes handles 43-48 char slugs without darkId === lightId collision
+        for (let len = 43; len <= 48; len++) {
+            const longDraft = ne.setDraft({ id: 'x'.repeat(len), label: 'Long Pair', mode: 'pair', seeds: { background: '#0b1020' } });
+            const pair = ne.buildPairedThemes(longDraft);
+            assert.notEqual(pair[0].id, pair[1].id);
+            assert.ok(pair[0].id.length <= 48 && pair[1].id.length <= 48);
+            assert.ok(pair[0].id.endsWith('-dark') && pair[1].id.endsWith('-light'));
+        }
+
+        // [P1-09] cloneFromHost() temporarily removes #agy-native-preview-vars so it never self-clones draft colors
+        const origReadRaw = AGY.mod.hostBridge.readRawHostTokens;
+        let sawPreviewDuringRead = true;
+        AGY.mod.hostBridge.readRawHostTokens = () => {
+            sawPreviewDuringRead = Boolean(document.getElementById(ne.PREVIEW_STYLE_ID));
+            return {
+                background: sawPreviewDuringRead ? '#ff00ff' : '#101828',
+                foreground: '#f8fafc',
+                primary: '#22d3ee',
+                isLight: false,
+            };
+        };
+        try {
+            ne.setDraft({ id: 'poison-draft', label: 'Poison', mode: 'dark', seeds: { background: '#ff00ff', primary: '#ff0000' } });
+            ne.applyLivePreview(ne.getDraft(), true);
+            assert.ok(document.getElementById(ne.PREVIEW_STYLE_ID), 'Live preview must be active before cloneFromHost');
+            const cloned = ne.cloneFromHost(false);
+            assert.equal(sawPreviewDuringRead, false, 'cloneFromHost must remove/disable #agy-native-preview-vars while reading host tokens');
+            assert.equal(cloned.seeds.background, '#101828', 'cloneFromHost must read true host background, not preview draft');
+            assert.ok(document.getElementById(ne.PREVIEW_STYLE_ID), 'Live preview must be restored after cloneFromHost');
+        } finally {
+            AGY.mod.hostBridge.readRawHostTokens = origReadRaw;
+            ne.clearLivePreview();
+        }
+
+        // [P1-05c] studio.buildStudioExportPack exports v3 with nativeTheme, and applyImportedConfigText imports direct /theme JSON
+        const v3Export = AGY.mod.studio.buildStudioExportPack();
+        assert.equal(v3Export.version, 3);
+        assert.equal(v3Export.schema, '3.0');
+        assert.ok(v3Export.nativeTheme && v3Export.nativeTheme.seeds);
+
+        const directNativeJson = JSON.stringify({
+            id: 'direct-native-import',
+            label: 'Direct Native',
+            mode: 'light',
+            seeds: { background: '#f8fafc', foreground: '#0f172a', primary: '#2563eb' },
+            syntax: { keyword: '#7c3aed' },
+        });
+        AGY.mod.studio.applyImportedConfigText(directNativeJson);
+        assert.equal(ne.getDraft().id, 'direct-native-import');
+        assert.equal(ne.getDraft().syntax.keyword, '#7c3aed');
+        assert.equal(AGY.getState().customPalette.primary, '#2563eb');
+
+        // [P2-01] sanitizeWallpaperEntry defaults omitted/invalid opacity to 1 in (0, 1]
+        assert.equal(ne.sanitizeWallpaperEntry({ src: 'assets/bg.webp' }).opacity, 1);
+        assert.equal(ne.sanitizeWallpaperEntry({ src: 'assets/bg.webp', opacity: 0 }).opacity, 1);
+        assert.equal(ne.sanitizeWallpaperEntry({ src: 'assets/bg.webp', opacity: 0.25 }).opacity, 0.25);
+
+        // [P2-04] Vietnamese NFKD + đ -> d slugification
+        assert.equal(ne.slugifyThemeId('Đêm Sao Hà Nội'), 'dem-sao-ha-noi');
+
+        // [P2-03b] disposeRuntime calls nativeEditor.destroy() directly (cleaning #agy-native-preview-vars)
+        ne.applyLivePreview(ne.getDraft(), true);
+        assert.ok(document.getElementById(ne.PREVIEW_STYLE_ID));
+        windowObj.__AGY_DISPOSE_RUNTIME__({ keepDom: true });
+        assert.equal(document.getElementById(ne.PREVIEW_STYLE_ID), null, 'disposeRuntime must invoke nativeEditor.destroy()');
+    });
+
+    it('[P1-10b][P2-04b] pre-checks 32-theme quota before pair PUT, sends ?keep= on DELETE, and revokes localBlobPreviews', async () => {
+        const themesJson = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'themes', 'themes.json'), 'utf8'));
+        const env = setupStudioEnv({
+            themes: themesJson,
+            mediaApi: { baseUrl: 'http://127.0.0.1:49688', token: 'tok', nativePluginApi: true },
+        });
+        const { AGY, document, ctx } = env;
+        const ne = AGY.mod.nativeEditor;
+
+        const fetchLog = [];
+        const installed31 = Array.from({ length: 31 }, (_, i) => ({
+            id: `slot-${String(i + 1).padStart(2, '0')}`,
+            label: `Slot ${i + 1}`,
+            mode: 'dark',
+        }));
+
+        ctx.fetch = async (url, init = {}) => {
+            const method = (init && init.method) || 'GET';
+            fetchLog.push({ method, url });
+            if (method === 'GET' && url.endsWith('/native-themes')) {
+                return { ok: true, status: 200, async json() { return { ok: true, themes: installed31, pluginDirName: 'antigravity-custom-theme-studio' }; } };
+            }
+            if (method === 'DELETE') {
+                return { ok: true, status: 200, async json() { return { ok: true, deleted: 'slot-01', prunedAssets: [] }; } };
+            }
+            return { ok: true, status: 200, async json() { return { ok: true, theme: ne.getDraft() }; } };
+        };
+        env.windowObj.confirm = () => true;
+
+        // Build a minimal mock DOM container for nativeEditor.bind()
+        const listeners = new Map();
+        const makeEl = (id) => ({
+            id,
+            value: '',
+            dataset: {},
+            addEventListener(ev, fn) { listeners.set(`${id}:${ev}`, fn); },
+        });
+        const saveBtn = makeEl('agy-native-save-btn');
+        const deleteBtn = makeEl('agy-native-delete-btn');
+        const body = {
+            querySelector: (sel) => (sel === '#agy-native-save-btn' ? saveBtn : sel === '#agy-native-delete-btn' ? deleteBtn : null),
+            querySelectorAll: () => [],
+        };
+
+        const statuses = [];
+        ne.setDraft({
+            id: 'new-pair-over-quota',
+            label: 'New Pair Over Quota',
+            mode: 'pair',
+            seeds: { background: '#0b1020' },
+            wallpapers: { home: { src: 'assets/draft_wp.webp', opacity: 1, rendering: 'auto' } },
+        });
+        ne.bind(body, AGY.getState(), {}, {}, {
+            setStatus: (msg, isErr) => statuses.push({ msg, isErr }),
+            rerender: () => {},
+        });
+        await new Promise((r) => setTimeout(r, 15));
+
+        // Clicking Save on a pair at 31/32 MUST reject BEFORE any PUT request
+        await listeners.get('agy-native-save-btn:click')();
+        assert.equal(fetchLog.filter((x) => x.method === 'PUT').length, 0, 'Pair save at 31/32 must abort before issuing any PUT');
+        assert.ok(statuses.some((s) => s.isErr && s.msg.includes('31/32')));
+
+        // Clicking Delete passes ?keep=draft_wp.webp from current draft.wallpapers
+        await listeners.get('agy-native-delete-btn:click')();
+        const delReq = fetchLog.find((x) => x.method === 'DELETE');
+        assert.ok(delReq && delReq.url.includes('keep=draft_wp.webp'), `Expected DELETE URL to pass ?keep=draft_wp.webp, got ${delReq && delReq.url}`);
+    });
 });
 
 describe('PM-005 Public Docs Hygiene', () => {

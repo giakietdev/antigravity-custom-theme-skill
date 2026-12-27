@@ -137,4 +137,38 @@ describe('Payload Builder (scripts/build_payload.mjs)', () => {
         assert.equal(typeof themes['WLOP Cosmic'].pureBg, 'string');
         assert.ok(themes['WLOP Cosmic'].pureBg.trim().length > 20, 'WLOP Cosmic must define a non-empty pureBg fallback');
     });
+
+    it('[P1-04][P2-03][P2-05a] atomic build leaves zero .tmp files, installers always rebuild both split bundles, and doctor/bat match v3.0', () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-atomic-build-'));
+        try {
+            const outPath = path.join(tmpDir, 'theme_payload.js');
+            const studioOutPath = path.join(tmpDir, 'studio_payload.js');
+            buildPayload({
+                themes: THEMES_PATH,
+                engineDir: ENGINE_DIR,
+                out: outPath,
+                studioOut: studioOutPath,
+                minify: true,
+            });
+            const leftovers = fs.readdirSync(tmpDir).filter((f) => f.endsWith('.tmp'));
+            assert.equal(leftovers.length, 0, 'Atomic payload write must leave zero .tmp files');
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+
+        // Installers must always rebuild and verify both theme_payload.js & studio_payload.js (v2.x -> v3.0 upgrade fix)
+        const winInstall = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'install-win.ps1'), 'utf8');
+        const unixInstall = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'install-unix.sh'), 'utf8');
+        assert.ok(!winInstall.includes('if (-not (Test-Path $PayloadJs))'), 'install-win.ps1 must not skip build when theme_payload.js exists');
+        assert.ok(winInstall.includes('studio_payload.js'), 'install-win.ps1 must verify dist/studio_payload.js');
+        assert.ok(!unixInstall.includes('if [ -f "$PAYLOAD_JS" ]; then\n        return 0'), 'install-unix.sh must not skip build when theme_payload.js exists');
+        assert.ok(unixInstall.includes('studio_payload.js'), 'install-unix.sh must verify dist/studio_payload.js');
+
+        // agy-theme.bat v3.0 banner + both payloads, doctor.js Layer 5 nativePluginApiReady check
+        const batSrc = fs.readFileSync(path.join(REPO_ROOT, 'agy-theme.bat'), 'utf8');
+        assert.ok(batSrc.includes('Antigravity Custom Theme v3.0'));
+        assert.ok(batSrc.includes('studio_payload.js'));
+        const doctorSrc = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'doctor.js'), 'utf8');
+        assert.ok(doctorSrc.includes('!primary.nativePluginApiReady'));
+    });
 });

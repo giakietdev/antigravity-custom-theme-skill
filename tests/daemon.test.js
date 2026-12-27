@@ -23,6 +23,8 @@ const {
     acquireInstanceLock,
     parseStudioLoadRequest,
     buildStudioInvokeExpr,
+    flushPayloadReloadQueue,
+    SVG_STRICT_CSP,
     ALLOWED_CONFIG_KEYS,
     MAX_CONFIG_BYTES,
     MAX_NATIVE_THEME_BODY_BYTES,
@@ -195,7 +197,8 @@ describe('Loopback Media Server security, CORS, Range, and /theme-assets', () =>
         });
         assert.equal(svgRes.statusCode, 200);
         assert.equal(svgRes.headers['content-type'], 'image/svg+xml');
-        assert.equal(svgRes.headers['content-security-policy'], 'sandbox');
+        assert.equal(svgRes.headers['content-security-policy'], SVG_STRICT_CSP);
+        assert.ok(String(svgRes.headers['content-security-policy']).includes("default-src 'none'"));
 
         const postTheme = await rawHttpRequest({
             port,
@@ -300,6 +303,7 @@ describe('Loopback Media Server security, CORS, Range, and /theme-assets', () =>
             body: Buffer.alloc(256, 0x41),
         });
         assert.equal(tooBig.statusCode, 413);
+        assert.equal(tooBig.headers.connection, 'close');
 
         const badExt = await rawHttpRequest({
             port,
@@ -516,13 +520,14 @@ describe('Native /theme Plugin HTTP CRUD & agyLoadStudio allowlist (v3.0)', () =
         });
         assert.equal(badGif.statusCode, 415);
 
-        // GET & HEAD /native-themes/assets/bg.svg include CSP: sandbox
+        // GET & HEAD /native-themes/assets/bg.svg include strict SVG CSP (sandbox + default-src 'none')
         const getAsset = await rawHttpRequest({
             port,
             rawPath: `/native-themes/assets/bg.svg?t=${token}`,
         });
         assert.equal(getAsset.statusCode, 200);
-        assert.equal(getAsset.headers['content-security-policy'], 'sandbox');
+        assert.equal(getAsset.headers['content-security-policy'], SVG_STRICT_CSP);
+        assert.ok(String(getAsset.headers['content-security-policy']).includes("default-src 'none'"));
         assert.equal(getAsset.headers['content-type'], 'image/svg+xml');
 
         const headAsset = await rawHttpRequest({
@@ -570,6 +575,7 @@ describe('Native /theme Plugin HTTP CRUD & agyLoadStudio allowlist (v3.0)', () =
             body: hugeBody,
         });
         assert.equal(tooBig.statusCode, 413);
+        assert.equal(tooBig.headers.connection, 'close');
 
         // GET /native-themes/demo-dark
         const getRes = await rawHttpRequest({ port, rawPath: `/native-themes/demo-dark?t=${token}` });
@@ -593,6 +599,75 @@ describe('Native /theme Plugin HTTP CRUD & agyLoadStudio allowlist (v3.0)', () =
             rawPath: `/native-themes/assets/bg.svg?t=${token}`,
         });
         assert.equal(missingAsset.statusCode, 404);
+
+        // [P1-02] DELETE /native-themes/:id?keep=<draft> protects active draft asset while pruning old theme's orphan
+        const keepSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"></svg>';
+        await rawHttpRequest({ port, method: 'POST', rawPath: `/native-themes/assets?t=${token}&name=draft_keep.svg`, body: keepSvg });
+        await rawHttpRequest({ port, method: 'POST', rawPath: `/native-themes/assets?t=${token}&name=old_drop.svg`, body: keepSvg });
+        const putOld = await rawHttpRequest({
+            port,
+            method: 'PUT',
+            rawPath: `/native-themes/old-drop?t=${token}`,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                label: 'Old Drop',
+                mode: 'dark',
+                seeds: { background: '#0b1020', primary: '#38bdf8' },
+                wallpapers: { home: { src: 'assets/old_drop.svg', opacity: 1 } },
+            }),
+        });
+        assert.equal(putOld.statusCode, 200);
+        const delWithKeep = await rawHttpRequest({
+            port,
+            method: 'DELETE',
+            rawPath: `/native-themes/old-drop?t=${token}&keep=draft_keep.svg`,
+        });
+        assert.equal(delWithKeep.statusCode, 200);
+        const delKeepJson = JSON.parse(delWithKeep.body.toString('utf8'));
+        assert.deepEqual(delKeepJson.prunedAssets, ['old_drop.svg']);
+        const checkKept = await rawHttpRequest({ port, rawPath: `/native-themes/assets/draft_keep.svg?t=${token}` });
+        assert.equal(checkKept.statusCode, 200);
+    });
+
+    it('[P1-03] flushPayloadReloadQueue sequentially reinjects boot then restores loaded/open Studio & activeTab', async () => {
+        const events = [];
+        const loadedOpenSession = {
+            id: 'page-open',
+            verified: true,
+            async getStudioState() {
+                events.push('open:getStudioState');
+                return { wasLoaded: true, wasOpen: true, activeTab: 'native' };
+            },
+            async reinject() {
+                events.push('open:reinject');
+            },
+            async injectStudio(opts) {
+                events.push(`open:injectStudio:${opts.openAction}:${opts.tab}:${opts.onlyIfLoaded}`);
+            },
+        };
+        const unloadedSession = {
+            id: 'page-unloaded',
+            verified: true,
+            async getStudioState() {
+                events.push('unloaded:getStudioState');
+                return { wasLoaded: false, wasOpen: false, activeTab: null };
+            },
+            async reinject() {
+                events.push('unloaded:reinject');
+            },
+            async injectStudio() {
+                events.push('unloaded:injectStudio');
+            },
+        };
+
+        await flushPayloadReloadQueue([loadedOpenSession, unloadedSession], { boot: true, studio: true, onLog: () => {} });
+        assert.deepEqual(events, [
+            'open:getStudioState',
+            'open:reinject',
+            'open:injectStudio:open:native:false',
+            'unloaded:getStudioState',
+            'unloaded:reinject',
+        ]);
     });
 
     it('strictly allowlists agyLoadStudio action and tab values', () => {

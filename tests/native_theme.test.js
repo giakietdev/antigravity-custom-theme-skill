@@ -18,11 +18,14 @@ const {
     isReservedLabel,
     disambiguateLabel,
     isValidThemeId,
+    slugifyThemeId,
+    buildPairedThemeIds,
     generateSyntaxPalette,
     auditThemeContrast,
     compileNativeTheme,
     compileFromBuiltInPreset,
     compileFromAgyThemePack,
+    parseJsonc,
     validateAssetBuffer,
     createPluginStore,
 } = require('../scripts/native_theme_compiler');
@@ -367,6 +370,252 @@ describe('No-CDP CLI (scripts/export_native_theme.js)', () => {
             const delRes = JSON.parse(delRaw);
             assert.equal(delRes.ok, true);
             assert.deepEqual(delRes.prunedAssets, ['wlop_cosmic_2k.webp']);
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+});
+
+describe('v3.0 Audit Cấp 1 Red-Team Regression Suite — Compiler & Store (P1-01, P1-02, P1-05a, P1-08, P1-10a, P2-04a, P2-05b)', () => {
+    it('[P1-01] SVG XML tokenizer blocks SMIL/PI/entities/data:svg+xml/XHTML/external/multi-root without false-positives on valid SVGs', () => {
+        const bypassVectors = [
+            // SMIL targeting on* / href / xlink:href
+            '<svg xmlns="http://www.w3.org/2000/svg"><set attributeName="onload" to="alert(1)"/></svg>',
+            '<svg xmlns="http://www.w3.org/2000/svg"><animate attributeName="xlink:href" values="javascript:alert(1)"/></svg>',
+            '<svg xmlns="http://www.w3.org/2000/svg"><animateTransform attributeName="onbegin" to="alert(1)"/></svg>',
+            // Processing instructions other than leading <?xml ...?>
+            '<?xml-stylesheet type="text/xsl" href="https://evil.test/x.xsl"?><svg xmlns="http://www.w3.org/2000/svg"></svg>',
+            '<svg xmlns="http://www.w3.org/2000/svg"><?xml version="1.0"?></svg>',
+            // XML numeric & hex entities obfuscating javascript:
+            '<svg xmlns="http://www.w3.org/2000/svg"><a href="&#106;&#97;&#118;&#97;script:alert(1)"></a></svg>',
+            '<svg xmlns="http://www.w3.org/2000/svg"><a href="&#x6a;&#x61;vascript:alert(1)"></a></svg>',
+            // <use href="data:image/svg+xml,...">
+            '<svg xmlns="http://www.w3.org/2000/svg"><use href="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=#x"/></svg>',
+            // XHTML namespaced dangerous tags
+            '<svg xmlns="http://www.w3.org/2000/svg"><xhtml:iframe xmlns:xhtml="http://www.w3.org/1999/xhtml" src="https://evil.test"/></svg>',
+            '<svg xmlns="http://www.w3.org/2000/svg"><html:object xmlns:html="http://www.w3.org/1999/xhtml" data="https://evil.test"/></svg>',
+            '<svg xmlns="http://www.w3.org/2000/svg"><embed src="https://evil.test/x.swf"/></svg>',
+            // External <image href="https://..."> & CSS @import / external url()
+            '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.test/track.png" width="10" height="10"/></svg>',
+            '<svg xmlns="http://www.w3.org/2000/svg"><style>@import url("https://evil.test/x.css");</style></svg>',
+            '<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill: url(https://evil.test/x.svg#g)"/></svg>',
+            // Multi-root </svg><svg>
+            '<svg xmlns="http://www.w3.org/2000/svg"></svg><svg xmlns="http://www.w3.org/2000/svg"></svg>',
+        ];
+        for (const payload of bypassVectors) {
+            assert.throws(
+                () => validateAssetBuffer('attack.svg', Buffer.from(payload, 'utf8')),
+                (err) => err && err.statusCode === 400,
+                `Expected SVG bypass payload to be rejected with 400: ${payload}`
+            );
+        }
+
+        // Valid SVGs that previously triggered false positives MUST PASS
+        const validSvgs = [
+            // 1. Base64 image data URI containing /onA=
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><image href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==/onA=" width="10" height="10"/></svg>',
+            // 2. Text node containing "set once = 1"
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text x="0" y="15">set once = 1</text></svg>',
+            // 3. '>' inside quoted attribute on root <svg> + leading <?xml?> + valid #grad + @keyframes
+            '<?xml version="1.0" encoding="UTF-8"?>\n<svg data-title="a > b" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><defs><linearGradient id="g"><stop offset="0%" stop-color="#000"/></linearGradient></defs><style>@keyframes p { from { opacity: 0.5; } to { opacity: 1; } }</style><rect width="20" height="20" fill="url(#g)" style="animation: p 2s infinite;"/></svg>',
+        ];
+        for (const okSvg of validSvgs) {
+            assert.equal(validateAssetBuffer('valid.svg', Buffer.from(okSvg, 'utf8')).contentType, 'image/svg+xml');
+        }
+    });
+
+    it('[P1-02] strips UTF-8 BOM, returns 400 on corrupt theme JSON, aborts GC fail-safe, and protects draft assets via keepAssets & mtime grace', () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-p102-'));
+        try {
+            const store = createPluginStore(path.join(tmpDir, 'plugin'));
+            store.ensurePluginStructure();
+            const svgBuf = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>', 'utf8');
+            store.saveAsset('bom_bg.svg', svgBuf);
+            store.saveAsset('draft_new.svg', svgBuf);
+            store.saveAsset('old_theme.svg', svgBuf);
+
+            // UTF-8 BOM + JSONC comments
+            const bomJsonc = '\uFEFF// comment\n{\n  "id": "bom-theme",\n  "label": "BOM Theme",\n  "mode": "dark",\n  "seeds": { "background": "#0b1020", "foreground": "#f1f5f9", "primary": "#38bdf8" },\n  "wallpapers": { "home": { "src": "assets/bom_bg.svg", "opacity": 1 } },\n}\n';
+            fs.writeFileSync(path.join(store.themesDir, 'bom-theme.json'), bomJsonc, 'utf8');
+            const parsedBom = parseJsonc(bomJsonc);
+            assert.equal(parsedBom.id, 'bom-theme');
+            const gotBom = store.getTheme('bom-theme');
+            assert.equal(gotBom.theme.label, 'BOM Theme');
+
+            // Freshly uploaded draft_new.svg is protected both by default mtime grace AND by keepAssets
+            store.saveTheme('old-theme', {
+                label: 'Old Theme',
+                mode: 'dark',
+                wallpapers: { home: { src: 'assets/old_theme.svg', opacity: 1 } },
+            });
+            const delOld = store.deleteTheme('old-theme', { keepAssets: ['draft_new.svg'] });
+            assert.deepEqual(delOld.prunedAssets, ['old_theme.svg']);
+            assert.equal(fs.existsSync(path.join(store.assetsDir, 'draft_new.svg')), true, 'keepAssets must protect draft_new.svg');
+
+            // Even without keepAssets, freshly uploaded asset (age < graceMs) not belonging to deleted theme survives
+            store.saveAsset('fresh_unreferenced.svg', svgBuf);
+            store.saveTheme('temp-del', { label: 'Temp Del', mode: 'dark' });
+            const delTemp = store.deleteTheme('temp-del');
+            assert.equal(delTemp.prunedAssets.includes('fresh_unreferenced.svg'), false, 'mtime grace window must protect freshly uploaded draft asset');
+            assert.equal(fs.existsSync(path.join(store.assetsDir, 'fresh_unreferenced.svg')), true);
+
+            // Corrupt theme JSON -> getTheme throws 400 INVALID_THEME_JSON, and pruneUnreferencedAssets aborts fail-safe
+            fs.writeFileSync(path.join(store.themesDir, 'broken.json'), '{ invalid json', 'utf8');
+            assert.throws(
+                () => store.getTheme('broken'),
+                (err) => err && err.statusCode === 400 && err.code === 'INVALID_THEME_JSON'
+            );
+            const abortedPrune = store.pruneUnreferencedAssets({ graceMs: 0 });
+            assert.deepEqual(abortedPrune, [], 'Fail-safe GC must abort when any theme JSON fails to parse');
+            assert.equal(fs.existsSync(path.join(store.assetsDir, 'fresh_unreferenced.svg')), true);
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it('[P1-05a] compileFromAgyThemePack preserves all 18 custom syntax & 13 extra seeds, and CLI --from-pack skips missing wallpapers with warnings', () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-p105a-'));
+        try {
+            const customSyntax = {};
+            for (const k of SYNTAX_KEYS) customSyntax[k] = '#93c5fd';
+            customSyntax.keyword = '#f472b6';
+            customSyntax.string = '#4ade80';
+
+            const v3Pack = {
+                version: 3,
+                schema: '3.0',
+                name: 'V3 Pack Lossless',
+                config: { themeName: 'Midnight Obsidian' },
+                nativeTheme: {
+                    id: 'v3-lossless',
+                    label: 'V3 Lossless',
+                    mode: 'dark',
+                    seeds: {
+                        background: '#090d1a',
+                        foreground: '#f8fafc',
+                        primary: '#38bdf8',
+                        homeGlow: '#f472b644',
+                        borderStrong: '#a78bfa66',
+                    },
+                    syntax: customSyntax,
+                    wallpapers: {
+                        home: { src: 'assets/not_on_disk.webp', opacity: 0.8, rendering: 'auto' },
+                    },
+                },
+            };
+
+            const compiled = compileFromAgyThemePack(v3Pack);
+            assert.equal(compiled.themes.length, 1);
+            assert.equal(compiled.themes[0].syntax.keyword, '#f472b6');
+            assert.equal(compiled.themes[0].syntax.string, '#4ade80');
+            assert.equal(compiled.themes[0].seeds.homeGlow, '#f472b644');
+            assert.equal(compiled.themes[0].seeds.borderStrong, '#a78bfa66');
+
+            // Direct /theme JSON with seeds
+            const directCompiled = compileFromAgyThemePack(v3Pack.nativeTheme);
+            assert.equal(directCompiled.themes[0].syntax.keyword, '#f472b6');
+
+            // CLI --from-pack with UTF-8 BOM + JSONC + missing wallpaper asset succeeds with warning
+            const packPath = path.join(tmpDir, 'shared.agytheme.json');
+            const outDir = path.join(tmpDir, 'out-plugin');
+            fs.writeFileSync(packPath, '\uFEFF// v3 pack\n' + JSON.stringify(v3Pack, null, 2), 'utf8');
+            const cliRaw = execFileSync(
+                process.execPath,
+                [CLI_PATH, '--from-pack', packPath, '--out', outDir, '--json'],
+                { encoding: 'utf8' }
+            );
+            const cliRes = JSON.parse(cliRaw);
+            assert.equal(cliRes.ok, true);
+            assert.equal(cliRes.exportedCount, 1);
+            assert.ok(cliRes.warnings.some((w) => w.includes('not_on_disk.webp')), 'Expected missing wallpaper warning');
+            const savedTheme = JSON.parse(fs.readFileSync(cliRes.exported[0].path, 'utf8'));
+            assert.equal(savedTheme.syntax.keyword, '#f472b6');
+            assert.equal(savedTheme.wallpapers, undefined);
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it('[P1-08] buildPairedThemeIds prevents darkId === lightId collision on 43-48 char slugs', () => {
+        for (let len = 43; len <= 48; len++) {
+            const longSlug = 'a'.repeat(len);
+            const { darkId, lightId } = buildPairedThemeIds(longSlug);
+            assert.notEqual(darkId, lightId, `Collision for length ${len}`);
+            assert.ok(darkId.endsWith('-dark'));
+            assert.ok(lightId.endsWith('-light'));
+            assert.ok(darkId.length <= 48, `darkId too long (${darkId.length})`);
+            assert.ok(lightId.length <= 48, `lightId too long (${lightId.length})`);
+            assert.equal(isValidThemeId(darkId), true);
+            assert.equal(isValidThemeId(lightId), true);
+        }
+        const stripped = buildPairedThemeIds('my-very-long-theme-name-that-already-ends-dark');
+        assert.notEqual(stripped.darkId, stripped.lightId);
+        assert.ok(stripped.darkId.length <= 48 && stripped.lightId.length <= 48);
+    });
+
+    it('[P1-10a][P2-04a][P2-05b] listThemes uses filename f.id, deleteTheme checks isFile(), and slugifyThemeId handles Vietnamese đ/Đ', () => {
+        assert.equal(slugifyThemeId('Đêm Sao Hà Nội'), 'dem-sao-ha-noi');
+        assert.equal(slugifyThemeId('Đà Nẵng'), 'da-nang');
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-p110a-'));
+        try {
+            const store = createPluginStore(path.join(tmpDir, 'plugin'));
+            store.ensurePluginStructure();
+            // Mismatched inner id vs filename
+            fs.writeFileSync(
+                path.join(store.themesDir, 'actual-file.json'),
+                JSON.stringify({ id: 'different-inner-id', label: 'Mismatch', mode: 'dark', seeds: {} }),
+                'utf8'
+            );
+            // Invalid filename should be skipped by listThemes()
+            fs.writeFileSync(
+                path.join(store.themesDir, 'BadUpper.json'),
+                JSON.stringify({ id: 'bad-upper', label: 'Bad', mode: 'dark', seeds: {} }),
+                'utf8'
+            );
+            const listed = store.listThemes();
+            assert.equal(listed.count, 1);
+            assert.equal(listed.themes[0].id, 'actual-file');
+            assert.equal(listed.themes[0].fileId, 'actual-file');
+
+            // Subdirectory named like <id>.json must fail with 404 (not EPERM/EISDIR)
+            fs.mkdirSync(path.join(store.themesDir, 'fake-dir.json'));
+            assert.throws(
+                () => store.deleteTheme('fake-dir'),
+                (err) => err && err.statusCode === 404 && err.code === 'THEME_NOT_FOUND'
+            );
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it('blocks directory escape via Windows NTFS junction (runs without Admin on Windows) or POSIX dir symlink', () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-junction-'));
+        try {
+            const outsideDir = path.join(tmpDir, 'outside-secret');
+            fs.mkdirSync(outsideDir, { recursive: true });
+            fs.writeFileSync(path.join(outsideDir, 'secret.json'), '{"id":"secret","label":"Secret","mode":"dark"}', 'utf8');
+            fs.writeFileSync(path.join(outsideDir, 'secret.svg'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>', 'utf8');
+
+            const pluginDir = path.join(tmpDir, 'plugin');
+            fs.mkdirSync(pluginDir, { recursive: true });
+            const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+            fs.symlinkSync(outsideDir, path.join(pluginDir, 'themes'), linkType);
+            fs.symlinkSync(outsideDir, path.join(pluginDir, 'assets'), linkType);
+
+            const store = createPluginStore(pluginDir);
+            assert.throws(
+                () => store.getTheme('secret'),
+                (err) => err && err.statusCode === 403
+            );
+            assert.throws(
+                () => store.saveTheme('secret', { label: 'Overwrite', mode: 'dark' }),
+                (err) => err && err.statusCode === 403
+            );
+            assert.throws(
+                () => store.getAssetInfo('secret.svg'),
+                (err) => err && err.statusCode === 403
+            );
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }
