@@ -310,9 +310,35 @@
     return RESERVED_LABELS_LOWER.has(label.trim().toLowerCase());
   }
 
+  function disambiguateLabel(label, suffix) {
+    const suf = typeof suffix === 'string' ? suffix : ' (Studio)';
+    const clean = String(label || '').replace(/[\r\n\t\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!clean) {
+      return { label: 'Custom Studio Theme', disambiguated: true, original: '' };
+    }
+    if (isReservedLabel(clean)) {
+      return { label: (clean + suf).slice(0, 64), disambiguated: true, original: clean };
+    }
+    return { label: clean.slice(0, 64), disambiguated: false, original: clean };
+  }
+
+  function resolveEffectiveMode(mode, bgHex) {
+    const m = String(mode || 'dark').toLowerCase();
+    if (m === 'light') return 'light';
+    if (m === 'dark') return 'dark';
+    const bgTuple = toRgba(bgHex);
+    if (bgTuple) {
+      return relLum([bgTuple[0], bgTuple[1], bgTuple[2]]) > 0.45 ? 'light' : 'dark';
+    }
+    return 'dark';
+  }
+
   function slugifyThemeId(input, fallback) {
     let slug = String(input || '')
+      .replace(/[đĐ]/g, 'd')
       .toLowerCase()
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
       .replace(/[^a-z0-9_-]+/g, '-')
       .replace(/^[-_]+|[-_]+$/g, '')
       .replace(/-{2,}/g, '-')
@@ -320,6 +346,24 @@
     if (!slug || !/^[a-z0-9]/.test(slug)) slug = fallback || 'custom-studio';
     if (WIN_RESERVED_DEVICE_RE.test(slug)) slug = slug + '-theme';
     return slug.slice(0, 48);
+  }
+
+  function buildPairedThemeIds(baseId) {
+    const normalized = slugifyThemeId(baseId, 'studio-pair');
+    // Cap stem at 42 chars (48 - '-light'.length) so darkId and lightId never collide or truncate
+    let stem = normalized.replace(/-(?:dark|light)$/, '').slice(0, 42).replace(/[-_]+$/g, '');
+    if (!stem || !/^[a-z0-9]/.test(stem)) stem = 'studio-pair';
+    return {
+      darkId: stem + '-dark',
+      lightId: stem + '-light'
+    };
+  }
+
+  function revokeAllLocalBlobPreviews() {
+    Object.keys(localBlobPreviews).forEach((k) => {
+      try { URL.revokeObjectURL(localBlobPreviews[k]); } catch (e) {}
+      delete localBlobPreviews[k];
+    });
   }
 
   function isValidThemeId(id) {
@@ -463,7 +507,7 @@
     const op = Number(entry.opacity);
     return {
       src: 'assets/' + name,
-      opacity: Number.isFinite(op) ? clamp(Number(op.toFixed(2)), 0.05, 1) : 0.35,
+      opacity: Number.isFinite(op) && op > 0 && op <= 1 ? Number(op.toFixed(3)) : 1,
       rendering: entry.rendering === 'pixelated' ? 'pixelated' : 'auto'
     };
   }
@@ -472,11 +516,11 @@
     const r = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
     const rawMode = String(r.mode || 'dark').toLowerCase();
     const mode = rawMode === 'light' ? 'light' : (rawMode === 'pair' ? 'pair' : 'dark');
-    const effMode = mode === 'light' ? 'light' : 'dark';
+    const inSeeds = (r.seeds && typeof r.seeds === 'object') ? r.seeds : {};
+    const effMode = resolveEffectiveMode(mode, inSeeds.background);
     const base = createDefaultDraft(effMode);
     const label = typeof r.label === 'string' && r.label.trim() ? r.label.replace(/[\r\n\t\x00-\x1f\x7f]/g, ' ').trim().slice(0, 64) : base.label;
     const id = typeof r.id === 'string' && r.id.trim() ? slugifyThemeId(r.id, base.id) : slugifyThemeId(label, base.id);
-    const inSeeds = (r.seeds && typeof r.seeds === 'object') ? r.seeds : {};
     const bgHex = coerceOpaqueHex(inSeeds.background, null, base.seeds.background);
     const bgRgb = (toRgba(bgHex) || [11, 16, 30, 1]).slice(0, 3);
     const core = {
@@ -522,6 +566,7 @@
   }
 
   function setDraft(nextDraft) {
+    revokeAllLocalBlobPreviews();
     draft = normalizeDraft(nextDraft);
     if (livePreviewEnabled) applyLivePreview(draft);
     return draft;
@@ -529,9 +574,28 @@
 
   function cloneFromHost(silent) {
     const hb = AGY.mod.hostBridge || null;
-    const rawHost = hb && typeof hb.readRawHostTokens === 'function' ? hb.readRawHostTokens() : null;
-    const hostTheme = hb && typeof hb.readHostTheme === 'function' ? hb.readHostTheme() : null;
-    const hostSyntax = hb && typeof hb.readHostSyntaxTokens === 'function' ? hb.readHostSyntaxTokens() : {};
+    const wasPreview = livePreviewEnabled;
+    let prevStyleHadContent = false;
+    if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+      const existingPreview = document.getElementById(PREVIEW_STYLE_ID);
+      if (existingPreview) {
+        prevStyleHadContent = Boolean(existingPreview.textContent);
+        try { existingPreview.disabled = true; } catch (e) {}
+        try { existingPreview.remove(); } catch (e) {}
+      }
+    }
+    let rawHost = null;
+    let hostTheme = null;
+    let hostSyntax = {};
+    try {
+      rawHost = hb && typeof hb.readRawHostTokens === 'function' ? hb.readRawHostTokens() : null;
+      hostTheme = hb && typeof hb.readHostTheme === 'function' ? hb.readHostTheme() : null;
+      hostSyntax = hb && typeof hb.readHostSyntaxTokens === 'function' ? hb.readHostSyntaxTokens() : {};
+    } finally {
+      if (wasPreview && (silent || prevStyleHadContent) && draft) {
+        writePreviewStyleNow(draft);
+      }
+    }
     const isLight = Boolean((rawHost && rawHost.isLight) || (hostTheme && hostTheme.isLight));
     const mode = isLight ? 'light' : 'dark';
     const base = createDefaultDraft(mode);
@@ -569,10 +633,11 @@
       wallpapers: {}
     });
     if (!silent) {
+      revokeAllLocalBlobPreviews();
       draft = next;
       idTouched = false;
       selectedThemeId = '';
-      if (livePreviewEnabled) applyLivePreview(draft);
+      if (livePreviewEnabled) applyLivePreview(draft, true);
     }
     return next;
   }
@@ -605,6 +670,7 @@
     if (p.glow) extras.homeGlow = coerceExtraHex(p.glow, extras.homeGlow);
     const seeds = { ...core, ...extras };
     const syntax = synthesizeSyntax(seeds, mode, p.secondary);
+    revokeAllLocalBlobPreviews();
     draft = normalizeDraft({
       id: slugifyThemeId(presetName, 'preset-theme'),
       label: presetName,
@@ -651,7 +717,7 @@
 
   function autoFixDraftContrast(target) {
     const d = target || ensureDraft();
-    const isLight = d.mode === 'light';
+    const isLight = resolveEffectiveMode(d.mode, d.seeds && d.seeds.background) === 'light';
     const bgRgb = (toRgba(d.seeds.background) || (isLight ? [248, 250, 252, 1] : [11, 16, 30, 1])).slice(0, 3);
     const cardRgb = d.seeds.card ? resolveOverBg(d.seeds.card, bgRgb) : bgRgb;
     const targets = [bgRgb, cardRgb];
@@ -683,7 +749,7 @@
 
   function harmonizeDraftSyntax(target) {
     const d = target || ensureDraft();
-    const effMode = d.mode === 'light' ? 'light' : 'dark';
+    const effMode = resolveEffectiveMode(d.mode, d.seeds && d.seeds.background);
     d.syntax = synthesizeSyntax(d.seeds, effMode, d.seeds.link);
     if (livePreviewEnabled && d === draft) applyLivePreview(d);
     return d;
@@ -719,14 +785,16 @@
   }
 
   function toCleanNativeThemeObj(d, overrideId, overrideMode) {
+    const effMode = overrideMode || resolveEffectiveMode(d.mode, d.seeds && d.seeds.background);
     const clean = normalizeDraft({
       ...d,
       id: overrideId || d.id,
-      mode: overrideMode || (d.mode === 'light' ? 'light' : 'dark')
+      mode: effMode
     });
+    const safeLabel = disambiguateLabel(clean.label).label;
     const out = {
       id: clean.id,
-      label: clean.label,
+      label: safeLabel,
       mode: clean.mode === 'light' ? 'light' : 'dark',
       seeds: { ...clean.seeds },
       syntax: { ...clean.syntax }
@@ -739,11 +807,8 @@
 
   function buildPairedThemes(target) {
     const d = target || ensureDraft();
-    const baseSlug = slugifyThemeId(d.id.replace(/-(dark|light)$/, ''), 'studio-pair');
-    const darkId = slugifyThemeId(baseSlug + '-dark', 'studio-pair-dark');
-    const lightId = slugifyThemeId(baseSlug + '-light', 'studio-pair-light');
-    const bgRgb = (toRgba(d.seeds.background) || [11, 16, 30, 1]).slice(0, 3);
-    const draftIsLight = relLum(bgRgb) > 0.45;
+    const { darkId, lightId } = buildPairedThemeIds(d.id);
+    const draftIsLight = resolveEffectiveMode('pair', d.seeds && d.seeds.background) === 'light';
     const darkDraft = draftIsLight ? synthesizeOppositeMode(d, 'dark') : d;
     const lightDraft = draftIsLight ? d : synthesizeOppositeMode(d, 'light');
     return [
@@ -755,7 +820,7 @@
   // Bidirectional .agytheme.json conversion
   function draftToAgyThemePack(target) {
     const d = normalizeDraft(target || ensureDraft());
-    const effMode = d.mode === 'light' ? 'light' : 'dark';
+    const effMode = resolveEffectiveMode(d.mode, d.seeds && d.seeds.background);
     const isLight = effMode === 'light';
     const bgRgb = (toRgba(d.seeds.background) || (isLight ? [248, 250, 252, 1] : [11, 16, 30, 1])).slice(0, 3);
     const cardRgb = resolveOverBg(d.seeds.card, bgRgb);
@@ -845,7 +910,7 @@
   // Strictly sanitized CSS builder for <style id="agy-native-preview-vars">
   function buildPreviewCss(target) {
     const d = target || ensureDraft();
-    const isLight = d.mode === 'light';
+    const isLight = resolveEffectiveMode(d.mode, d.seeds && d.seeds.background) === 'light';
     const lines = [`color-scheme: ${isLight ? 'light' : 'dark'};`];
     const seeds = d.seeds || {};
     const syntax = d.syntax || {};
@@ -1006,6 +1071,7 @@
       if (!res.ok || !data.ok || !data.theme) {
         throw new Error((data && data.error) || `HTTP ${res.status}`);
       }
+      revokeAllLocalBlobPreviews();
       draft = normalizeDraft(data.theme);
       selectedThemeId = id;
       idTouched = true;
@@ -1027,7 +1093,8 @@
       if (ctx && typeof ctx.setStatus === 'function') ctx.setStatus(t('native.status.invalidId'), true);
       return;
     }
-    const items = d.mode === 'pair' ? buildPairedThemes(d) : [toCleanNativeThemeObj(d, d.id, d.mode === 'light' ? 'light' : 'dark')];
+    const effMode = resolveEffectiveMode(d.mode, d.seeds && d.seeds.background);
+    const items = d.mode === 'pair' ? buildPairedThemes(d) : [toCleanNativeThemeObj(d, d.id, effMode)];
 
     // Graceful standalone mode without daemon
     if (!api) {
@@ -1038,8 +1105,27 @@
       return;
     }
 
+    // Pre-check 32-theme quota before writing paired files so we never leave half a pair on disk
+    if (!listLoaded) {
+      await fetchInstalledThemes(null);
+    }
+    const existingIds = new Set(installedThemes.map((x) => x && x.id).filter(Boolean));
+    const netNew = items.filter((item) => !existingIds.has(item.id)).length;
+    if (installedThemes.length + netNew > MAX_THEMES) {
+      if (ctx && typeof ctx.setStatus === 'function') {
+        ctx.setStatus(
+          t('native.status.saveFailed', {
+            error: `Plugin theme limit reached (${installedThemes.length}/${MAX_THEMES}; saving requires ${netNew} additional slot(s)).`
+          }),
+          true
+        );
+      }
+      return;
+    }
+
+    const savedIds = [];
+    const savedThemes = [];
     try {
-      const savedIds = [];
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
         const res = await fetch(`${api.baseUrl}/native-themes/${encodeURIComponent(item.id)}`, {
@@ -1055,16 +1141,41 @@
           throw new Error((data && data.error) || `HTTP ${res.status}`);
         }
         savedIds.push(item.id);
+        if (data.theme && typeof data.theme === 'object') {
+          savedThemes.push(data.theme);
+        }
       }
       selectedThemeId = savedIds[0];
-      listLoaded = false;
-      await fetchInstalledThemes(null);
+      if (savedThemes.length > 0) {
+        if (d.mode === 'pair') {
+          const primarySaved = savedThemes.find((stItem) => stItem.mode === effMode) || savedThemes[0];
+          draft = normalizeDraft({
+            ...primarySaved,
+            id: d.id,
+            mode: 'pair'
+          });
+        } else {
+          draft = normalizeDraft(savedThemes[0]);
+        }
+        if (livePreviewEnabled) applyLivePreview(draft);
+      }
       if (ctx && typeof ctx.setStatus === 'function') {
         ctx.setStatus(t('native.status.saved', { ids: savedIds.join(', ') }), false);
+      }
+      if (ctx && typeof ctx.rerender === 'function') {
+        ctx.rerender(false);
       }
     } catch (err) {
       if (ctx && typeof ctx.setStatus === 'function') {
         ctx.setStatus(t('native.status.saveFailed', { error: err.message || String(err) }), true);
+      }
+    } finally {
+      if (savedIds.length > 0) {
+        listLoaded = false;
+        await fetchInstalledThemes(null);
+        if (ctx && typeof ctx.rerender === 'function') {
+          ctx.rerender(false);
+        }
       }
     }
   }
@@ -1076,8 +1187,19 @@
     if (typeof window.confirm === 'function' && !window.confirm(t('native.deleteConfirm', { id: targetId }))) {
       return;
     }
+    const keepNames = [];
+    if (draft && draft.wallpapers && typeof draft.wallpapers === 'object') {
+      for (let i = 0; i < WALLPAPER_SURFACES.length; i++) {
+        const ent = draft.wallpapers[WALLPAPER_SURFACES[i]];
+        if (ent && typeof ent.src === 'string' && ent.src.startsWith('assets/')) {
+          const fname = ent.src.slice('assets/'.length);
+          if (fname && !keepNames.includes(fname)) keepNames.push(fname);
+        }
+      }
+    }
+    const keepQuery = keepNames.length > 0 ? `?keep=${encodeURIComponent(keepNames.join(','))}` : '';
     try {
-      const res = await fetch(`${api.baseUrl}/native-themes/${encodeURIComponent(targetId)}`, {
+      const res = await fetch(`${api.baseUrl}/native-themes/${encodeURIComponent(targetId)}${keepQuery}`, {
         method: 'DELETE',
         headers: { 'X-Agy-Token': api.token }
       });
@@ -1130,7 +1252,7 @@
       }
       localBlobPreviews[surface] = URL.createObjectURL(file);
       const d = ensureDraft();
-      const prev = d.wallpapers[surface] || { opacity: 0.35, rendering: 'auto' };
+      const prev = d.wallpapers[surface] || { opacity: 1, rendering: 'auto' };
       d.wallpapers[surface] = { src: `assets/${safeName}`, opacity: prev.opacity, rendering: prev.rendering };
       if (ctx && typeof ctx.setStatus === 'function') {
         ctx.setStatus(t('native.status.wpStandalone', { name: safeName }), false);
@@ -1149,7 +1271,7 @@
         throw new Error((data && data.error) || `HTTP ${res.status}`);
       }
       const d = ensureDraft();
-      const prev = d.wallpapers[surface] || { opacity: 0.35, rendering: 'auto' };
+      const prev = d.wallpapers[surface] || { opacity: 1, rendering: 'auto' };
       d.wallpapers[surface] = { src: data.src || `assets/${data.filename}`, opacity: prev.opacity, rendering: prev.rendering };
       if (ctx && typeof ctx.setStatus === 'function') {
         ctx.setStatus(t('native.status.wpUploaded', { surface, name: data.filename || safeName }), false);
@@ -1312,7 +1434,7 @@
             ${esc(t('native.importPackBtn'))}
             <input id="agy-native-pack-import" type="file" accept=".json,.agytheme.json,application/json" style="display:none;" />
           </label>
-          <label class="agy-btn" style="background:${c.primary};border:1px solid transparent;color:#090d16;font-weight:600;">
+          <label class="agy-btn" style="background:${c.primary};border:1px solid transparent;color:${c.onPrimary || '#090d16'};font-weight:600;">
             ${esc(t('native.extractImgBtn'))}
             <input id="agy-native-img-extract" type="file" accept="image/*" style="display:none;" />
           </label>
@@ -1457,7 +1579,7 @@
                 ${WALLPAPER_SURFACES.map((surface) => {
                   const entry = d.wallpapers && d.wallpapers[surface] ? d.wallpapers[surface] : null;
                   const thumb = entry ? resolveWallpaperThumb(surface, entry) : '';
-                  const op = entry ? entry.opacity : 0.35;
+                  const op = entry ? entry.opacity : 1;
                   const rend = entry ? entry.rendering : 'auto';
                   return `
                     <div style="border:1px solid ${c.border};background:${c.inputBg};border-radius:10px;padding:9px;display:flex;flex-direction:column;gap:7px;">
@@ -1475,7 +1597,7 @@
                       ${entry ? `
                         <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:${c.muted};">
                           <span>${esc(t('native.opacity'))}</span>
-                          <input class="agy-nwp-opacity" data-surface="${esc(surface)}" type="range" min="5" max="100" value="${Math.round(op * 100)}" style="flex:1;accent-color:${c.primary};cursor:pointer;height:4px;" />
+                          <input class="agy-nwp-opacity" data-surface="${esc(surface)}" type="range" min="1" max="100" value="${Math.round(op * 100)}" style="flex:1;accent-color:${c.primary};cursor:pointer;height:4px;" />
                           <span class="agy-nwp-op-val" data-surface="${esc(surface)}" style="min-width:30px;text-align:right;color:${c.text};">${op.toFixed(2)}</span>
                         </label>
                         <select class="agy-nwp-rendering" data-surface="${esc(surface)}" style="background:${c.cardBg};color:${c.text};border:1px solid ${c.border};border-radius:6px;padding:3px 6px;font-size:11px;">
@@ -1494,7 +1616,7 @@
 
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 16px;border-radius:12px;border:1px solid ${c.accentBorder};background:${c.cardBg};">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <button id="agy-native-save-btn" class="agy-btn" type="button" style="background:${c.primary};color:#090d16;border:1px solid transparent;font-weight:600;">
+          <button id="agy-native-save-btn" class="agy-btn" type="button" style="background:${c.primary};color:${c.onPrimary || '#090d16'};border:1px solid transparent;font-weight:600;">
             ${hasApi ? esc(t('native.savePluginBtn')) : esc(t('native.downloadJsonBtn'))}
           </button>
           <button id="agy-native-export-pack-btn" class="agy-btn" type="button" style="background:${c.btnBg};border:1px solid ${c.border};color:${c.text};">${esc(t('native.exportPackBtn'))}</button>
@@ -1535,6 +1657,7 @@
     const newBtn = body.querySelector('#agy-native-new-btn');
     if (newBtn) {
       newBtn.addEventListener('click', () => {
+        revokeAllLocalBlobPreviews();
         const curMode = draft && draft.mode === 'light' ? 'light' : 'dark';
         draft = createDefaultDraft(curMode);
         selectedThemeId = '';
@@ -1575,7 +1698,8 @@
         const reader = new FileReader();
         reader.onload = () => {
           try {
-            const parsed = JSON.parse(String(reader.result || ''));
+            const parsed = JSON.parse(String(reader.result || '').replace(/^\uFEFF/, ''));
+            revokeAllLocalBlobPreviews();
             draft = agyThemePackToDraft(parsed);
             selectedThemeId = '';
             idTouched = false;
@@ -1725,6 +1849,7 @@
         const aPct = alphaEl ? parseInt(alphaEl.value, 10) : 100;
         updateExtraSeed(k, e.target.value, aPct);
       });
+      inp.addEventListener('change', () => rerender(false));
     });
 
     body.querySelectorAll('.agy-extra-alpha').forEach((inp) => {
@@ -1734,6 +1859,7 @@
         const rgbHex = colEl ? colEl.value : '#1e293b';
         updateExtraSeed(k, rgbHex, parseInt(e.target.value, 10));
       });
+      inp.addEventListener('change', () => rerender(false));
     });
 
     body.querySelectorAll('.agy-syntax-color').forEach((inp) => {
@@ -1777,7 +1903,7 @@
         const surface = inp.dataset.surface;
         const d = ensureDraft();
         if (!surface || !d.wallpapers[surface]) return;
-        const op = clamp(parseInt(e.target.value, 10) / 100, 0.05, 1);
+        const op = clamp(parseInt(e.target.value, 10) / 100, 0.01, 1);
         d.wallpapers[surface].opacity = Number(op.toFixed(2));
         const lbl = body.querySelector(`.agy-nwp-op-val[data-surface="${surface}"]`);
         if (lbl) lbl.textContent = d.wallpapers[surface].opacity.toFixed(2);
@@ -1820,10 +1946,7 @@
 
   function destroy() {
     clearLivePreview();
-    Object.keys(localBlobPreviews).forEach((k) => {
-      try { URL.revokeObjectURL(localBlobPreviews[k]); } catch (e) {}
-      delete localBlobPreviews[k];
-    });
+    revokeAllLocalBlobPreviews();
   }
 
   AGY.mod.nativeEditor = {
@@ -1841,13 +1964,18 @@
     auditDraftContrast,
     autoFixDraftContrast,
     harmonizeDraftSyntax,
+    toCleanNativeThemeObj,
     buildPairedThemes,
+    buildPairedThemeIds,
     draftToAgyThemePack,
     agyThemePackToDraft,
     isReservedLabel,
+    disambiguateLabel,
+    resolveEffectiveMode,
     slugifyThemeId,
     isValidThemeId,
     sanitizeHexStrict,
+    sanitizeWallpaperEntry,
     destroy
   };
 })();

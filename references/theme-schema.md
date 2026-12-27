@@ -44,7 +44,7 @@ All 18 tokens are synthesized and contrast-enforced (`>= 3.2:1` for `comment`/`p
 
 ### `wallpapers` (`home`, `chat`, `chatColumn`)
 
-Each optional surface entry has `{ src: "assets/<safeFilename>", opacity: 0.05..1.0, rendering: "auto" | "pixelated" }`:
+Each optional surface entry has `{ src: "assets/<safeFilename>", opacity: (0, 1] (default: 1), rendering: "auto" | "pixelated" }`:
 - Allowed formats: `.svg` (≤ `512 KiB`, strict UTF-8 `<svg xmlns="http://www.w3.org/2000/svg">`, zero `<!DOCTYPE`, `<!ENTITY`, `<script`, `<foreignObject`, `javascript:`, `data:text/html`, or inline `on*=` handlers) and `.webp`/`.png`/`.jpg`/`.jpeg` (≤ `4 MiB`).
 - `.gif` is explicitly rejected (`415 Unsupported Media Type`).
 - Unreferenced files in `assets/` are automatically pruned on `deleteTheme()`.

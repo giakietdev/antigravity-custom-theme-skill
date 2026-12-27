@@ -410,13 +410,50 @@
     return dialog;
   }
 
+  function pickOnPrimaryColor(primaryColor) {
+    const pal = (AGY.mod && AGY.mod.palette) || null;
+    const darkInk = '#090d16';
+    const lightInk = '#ffffff';
+    let rgb = null;
+    if (pal && typeof pal.toRgbaTuple === 'function') {
+      const tup = pal.toRgbaTuple(primaryColor);
+      if (tup) rgb = [tup[0], tup[1], tup[2]];
+    } else if (typeof primaryColor === 'string') {
+      const s = primaryColor.trim();
+      const hex6 = /^#([0-9a-f]{6})$/i.exec(s);
+      const hex3 = /^#([0-9a-f]{3})$/i.exec(s);
+      if (hex6) {
+        rgb = [parseInt(hex6[1].slice(0, 2), 16), parseInt(hex6[1].slice(2, 4), 16), parseInt(hex6[1].slice(4, 6), 16)];
+      } else if (hex3) {
+        rgb = [parseInt(hex3[1][0] + hex3[1][0], 16), parseInt(hex3[1][1] + hex3[1][1], 16), parseInt(hex3[1][2] + hex3[1][2], 16)];
+      }
+    }
+    if (!rgb) return darkInk;
+    const calcRatio = (c1, c2) => {
+      if (pal && typeof pal.contrastRatio === 'function') return pal.contrastRatio(c1, c2);
+      const lin = (v) => {
+        const s = v / 255;
+        return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      };
+      const lum = (r) => 0.2126 * lin(r[0]) + 0.7152 * lin(r[1]) + 0.0722 * lin(r[2]);
+      const l1 = lum(c1);
+      const l2 = lum(c2);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    const crDark = calcRatio([9, 13, 22], rgb);
+    const crLight = calcRatio([255, 255, 255], rgb);
+    return crDark >= crLight ? darkInk : lightInk;
+  }
+
   function getPaletteColors(isLight, theme) {
     const esc = typeof AGY.escapeHtml === 'function' ? AGY.escapeHtml : (s) => String(s ?? '');
     const safeToken = (val, fallback) => {
       const cleaned = (typeof AGY.safeCssToken === 'function' && typeof val === 'string') ? AGY.safeCssToken(val) : (typeof val === 'string' ? val : '');
       return esc(cleaned || fallback);
     };
+    const rawPrimary = (theme && typeof theme.primary === 'string' && theme.primary.trim()) ? theme.primary.trim() : '#fbbf24';
     const primary = safeToken(theme.primary, '#fbbf24');
+    const onPrimary = pickOnPrimaryColor(rawPrimary);
     const secondary = safeToken(theme.secondary || theme.primary, '#38bdf8');
     const selBorderColor = safeToken(theme.primary, isLight ? '#2563eb' : '#f4f4f5');
     return {
@@ -438,6 +475,7 @@
       dangerText: isLight ? '#b91c1c' : '#fca5a5',
       okText: isLight ? '#15803d' : '#86efac',
       primary,
+      onPrimary,
       secondary,
       accentBorder: safeToken(theme.borderColor, isLight ? 'rgba(37, 99, 235, 0.28)' : 'rgba(255, 255, 255, 0.18)')
     };
@@ -670,7 +708,7 @@
         <span style="font-size:11.5px;font-weight:600;color:${c.muted};">${AGY.escapeHtml(t('scene.label'))}</span>
         ${items.map((item) => {
           const sel = activeScene === item.id;
-          return `<button class="agy-scene-btn agy-pill-btn" type="button" data-scene="${item.id}" title="${AGY.escapeHtml(t(`scene.${item.key}.desc`))}" aria-pressed="${sel ? 'true' : 'false'}" style="background:${sel ? c.primary : c.btnBg};color:${sel ? '#090d16' : c.text};border:1px solid ${sel ? c.primary : c.border};font-weight:${sel ? '600' : '500'};">${AGY.escapeHtml(t(`scene.${item.key}.label`))}</button>`;
+          return `<button class="agy-scene-btn agy-pill-btn" type="button" data-scene="${item.id}" title="${AGY.escapeHtml(t(`scene.${item.key}.desc`))}" aria-pressed="${sel ? 'true' : 'false'}" style="background:${sel ? c.primary : c.btnBg};color:${sel ? c.onPrimary : c.text};border:1px solid ${sel ? c.primary : c.border};font-weight:${sel ? '600' : '500'};">${AGY.escapeHtml(t(`scene.${item.key}.label`))}</button>`;
         }).join('')}
       </div>
     `;
@@ -731,8 +769,8 @@
             <div style="font-size:12px;color:${c.muted};">${esc(t('app.colorSourceDesc'))}</div>
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <button class="agy-color-mode-btn agy-btn" type="button" data-mode="preset" style="background:${st.colorMode !== 'follow_host' ? c.primary : c.btnBg};color:${st.colorMode !== 'follow_host' ? '#090d16' : c.text};border:1px solid ${st.colorMode !== 'follow_host' ? c.primary : c.border};font-weight:${st.colorMode !== 'follow_host' ? '600' : '500'};">${esc(t('app.colorMode.preset'))}</button>
-            <button class="agy-color-mode-btn agy-btn" type="button" data-mode="follow_host" style="background:${st.colorMode === 'follow_host' ? c.primary : c.btnBg};color:${st.colorMode === 'follow_host' ? '#090d16' : c.text};border:1px solid ${st.colorMode === 'follow_host' ? c.primary : c.border};font-weight:${st.colorMode === 'follow_host' ? '600' : '500'};">${esc(t('app.colorMode.follow_host'))}</button>
+            <button class="agy-color-mode-btn agy-btn" type="button" data-mode="preset" style="background:${st.colorMode !== 'follow_host' ? c.primary : c.btnBg};color:${st.colorMode !== 'follow_host' ? c.onPrimary : c.text};border:1px solid ${st.colorMode !== 'follow_host' ? c.primary : c.border};font-weight:${st.colorMode !== 'follow_host' ? '600' : '500'};">${esc(t('app.colorMode.preset'))}</button>
+            <button class="agy-color-mode-btn agy-btn" type="button" data-mode="follow_host" style="background:${st.colorMode === 'follow_host' ? c.primary : c.btnBg};color:${st.colorMode === 'follow_host' ? c.onPrimary : c.text};border:1px solid ${st.colorMode === 'follow_host' ? c.primary : c.border};font-weight:${st.colorMode === 'follow_host' ? '600' : '500'};">${esc(t('app.colorMode.follow_host'))}</button>
           </div>
         </div>
         ${st.colorMode === 'follow_host' ? `
@@ -743,8 +781,8 @@
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding-top:8px;border-top:1px solid ${c.divider};">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span style="font-size:12.5px;font-weight:600;color:${c.label};">${esc(t('app.accentModeTitle'))}</span>
-            <button class="agy-accent-mode-btn agy-pill-btn" type="button" data-mode="theme" style="background:${st.accentMode !== 'follow_model' ? c.primary : c.btnBg};color:${st.accentMode !== 'follow_model' ? '#090d16' : c.text};border:1px solid ${st.accentMode !== 'follow_model' ? c.primary : c.border};font-weight:${st.accentMode !== 'follow_model' ? '600' : '500'};">${esc(t('app.accentMode.theme'))}</button>
-            <button class="agy-accent-mode-btn agy-pill-btn" type="button" data-mode="follow_model" style="background:${st.accentMode === 'follow_model' ? c.primary : c.btnBg};color:${st.accentMode === 'follow_model' ? '#090d16' : c.text};border:1px solid ${st.accentMode === 'follow_model' ? c.primary : c.border};font-weight:${st.accentMode === 'follow_model' ? '600' : '500'};">${esc(t('app.accentMode.follow_model'))}</button>
+            <button class="agy-accent-mode-btn agy-pill-btn" type="button" data-mode="theme" style="background:${st.accentMode !== 'follow_model' ? c.primary : c.btnBg};color:${st.accentMode !== 'follow_model' ? c.onPrimary : c.text};border:1px solid ${st.accentMode !== 'follow_model' ? c.primary : c.border};font-weight:${st.accentMode !== 'follow_model' ? '600' : '500'};">${esc(t('app.accentMode.theme'))}</button>
+            <button class="agy-accent-mode-btn agy-pill-btn" type="button" data-mode="follow_model" style="background:${st.accentMode === 'follow_model' ? c.primary : c.btnBg};color:${st.accentMode === 'follow_model' ? c.onPrimary : c.text};border:1px solid ${st.accentMode === 'follow_model' ? c.primary : c.border};font-weight:${st.accentMode === 'follow_model' ? '600' : '500'};">${esc(t('app.accentMode.follow_model'))}</button>
           </div>
           ${st.accentMode === 'follow_model' ? `
             <div style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:${c.label};">
@@ -794,7 +832,7 @@
             <span style="font-size:11.5px;color:${c.okText};max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(st.customVideo)}">${esc(t('app.videoActive', { name: st.customVideo }))}</span>
             <button id="agy-video-clear" class="agy-btn" type="button" style="background:${c.dangerBg};border:1px solid ${c.dangerBorder};color:${c.dangerText};">${esc(t('app.clearVideo'))}</button>
           ` : ''}
-          <button id="agy-automatch-btn" class="agy-btn" type="button" ${wpUrl ? '' : 'disabled'} style="background:${c.primary};border:1px solid transparent;color:#090d16;font-weight:600;opacity:${wpUrl ? '1' : '0.45'};">
+          <button id="agy-automatch-btn" class="agy-btn" type="button" ${wpUrl ? '' : 'disabled'} style="background:${c.primary};border:1px solid transparent;color:${c.onPrimary};font-weight:600;opacity:${wpUrl ? '1' : '0.45'};">
             ${esc(t('app.autoMatch'))}
           </button>
           ${st.customPalette ? `
@@ -979,7 +1017,7 @@
           <div style="display:inline-flex;align-items:center;gap:4px;">
             ${radiusQuickPills.map((p) => {
               const sel = st.bubbleRadius === p.val;
-              return `<button class="agy-radius-pill agy-pill-btn" type="button" data-radius="${p.val}" style="padding:2px 8px;font-size:11px;background:${sel ? c.primary : c.btnBg};color:${sel ? '#090d16' : c.text};border:1px solid ${sel ? c.primary : c.border};font-weight:${sel ? '600' : '500'};">${esc(p.label)}</button>`;
+              return `<button class="agy-radius-pill agy-pill-btn" type="button" data-radius="${p.val}" style="padding:2px 8px;font-size:11px;background:${sel ? c.primary : c.btnBg};color:${sel ? c.onPrimary : c.text};border:1px solid ${sel ? c.primary : c.border};font-weight:${sel ? '600' : '500'};">${esc(p.label)}</button>`;
             }).join('')}
           </div>
         </div>
@@ -1044,7 +1082,7 @@
           ${DENSITY_MODES.map((key) => {
             const isSel = st.ambientDensity === key;
             return `
-              <button class="agy-density-btn agy-btn" type="button" data-density="${esc(key)}" style="background:${isSel ? c.primary : c.btnBg};color:${isSel ? '#090d16' : c.text};border:1px solid ${isSel ? c.primary : c.border};font-weight:${isSel ? '600' : '500'};">
+              <button class="agy-density-btn agy-btn" type="button" data-density="${esc(key)}" style="background:${isSel ? c.primary : c.btnBg};color:${isSel ? c.onPrimary : c.text};border:1px solid ${isSel ? c.primary : c.border};font-weight:${isSel ? '600' : '500'};">
                 ${esc(t(`fx.density.${key}`))} <span style="opacity:0.75;font-size:11px;">(${esc(t(`fx.density.${key}Hint`))})</span>
               </button>
             `;
@@ -1157,11 +1195,11 @@
             <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:4px;">
               ${PREVIEW_STATES.map((m) => {
                 const sel = previewMode === m;
-                return `<button class="agy-preview-mode-btn agy-pill-btn" type="button" data-mode="${m}" style="background:${sel ? c.primary : c.btnBg};color:${sel ? '#090d16' : c.text};border:1px solid ${sel ? c.primary : c.border};font-weight:${sel ? '600' : '500'};padding:3px 8px;font-size:11px;">${esc(t(`builder.previewState.${m}`))}</button>`;
+                return `<button class="agy-preview-mode-btn agy-pill-btn" type="button" data-mode="${m}" style="background:${sel ? c.primary : c.btnBg};color:${sel ? c.onPrimary : c.text};border:1px solid ${sel ? c.primary : c.border};font-weight:${sel ? '600' : '500'};padding:3px 8px;font-size:11px;">${esc(t(`builder.previewState.${m}`))}</button>`;
               }).join('')}
             </div>
             ${!st.companionEnabled ? `
-              <button id="agy-builder-enable-btn" class="agy-btn" type="button" style="width:100%;justify-content:center;background:${c.primary};color:#090d16;border:1px solid transparent;font-weight:600;margin-top:2px;">
+              <button id="agy-builder-enable-btn" class="agy-btn" type="button" style="width:100%;justify-content:center;background:${c.primary};color:${c.onPrimary};border:1px solid transparent;font-weight:600;margin-top:2px;">
                 ${esc(t('builder.enableShow'))}
               </button>
             ` : ''}
@@ -1184,7 +1222,7 @@
                 <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;flex:1;">
                   ${row.list.map((val) => {
                     const sel = ch[row.key] === val;
-                    return `<button class="agy-builder-part-btn agy-pill-btn" type="button" data-part="${esc(row.key)}" data-val="${esc(val)}" style="background:${sel ? c.primary : c.btnBg};color:${sel ? '#090d16' : c.text};border:1px solid ${sel ? c.primary : c.border};font-weight:${sel ? '600' : '500'};">${esc(t(row.prefix + val))}</button>`;
+                    return `<button class="agy-builder-part-btn agy-pill-btn" type="button" data-part="${esc(row.key)}" data-val="${esc(val)}" style="background:${sel ? c.primary : c.btnBg};color:${sel ? c.onPrimary : c.text};border:1px solid ${sel ? c.primary : c.border};font-weight:${sel ? '600' : '500'};">${esc(t(row.prefix + val))}</button>`;
                   }).join('')}
                 </div>
               </div>
@@ -1202,7 +1240,7 @@
 
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 <span style="font-size:11.5px;font-weight:600;color:${c.muted};min-width:74px;">${esc(t('builder.color.accent'))}</span>
-                <button class="agy-builder-swatch agy-pill-btn" type="button" data-field="accentColor" data-color="" style="background:${!ch.accentColor ? c.primary : c.btnBg};color:${!ch.accentColor ? '#090d16' : c.text};border:1px solid ${!ch.accentColor ? c.primary : c.border};font-weight:${!ch.accentColor ? '600' : '500'};padding:3px 9px;font-size:11px;">${esc(t('builder.color.autoTheme'))}</button>
+                <button class="agy-builder-swatch agy-pill-btn" type="button" data-field="accentColor" data-color="" style="background:${!ch.accentColor ? c.primary : c.btnBg};color:${!ch.accentColor ? c.onPrimary : c.text};border:1px solid ${!ch.accentColor ? c.primary : c.border};font-weight:${!ch.accentColor ? '600' : '500'};padding:3px 9px;font-size:11px;">${esc(t('builder.color.autoTheme'))}</button>
                 ${accentSwatches.map((hex) => {
                   const sel = (ch.accentColor || '').toLowerCase() === String(hex).toLowerCase();
                   return `<button class="agy-builder-swatch agy-swatch-btn" type="button" data-field="accentColor" data-color="${esc(hex)}" title="${esc(hex)}" style="background:${esc(hex)};border:${sel ? '2px solid ' + c.heading : '1px solid ' + c.border};box-shadow:${sel ? '0 0 0 2px ' + c.cardBg : 'none'};"></button>`;
@@ -1357,8 +1395,8 @@
           <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
             <div style="display:flex;align-items:center;gap:5px;">
               <span style="font-size:12px;color:${c.muted};">${esc(t('comp.dock'))}</span>
-              <button class="agy-dock-btn agy-btn" type="button" data-dock="composer" style="background:${st.companionDock === 'composer' ? c.primary : c.btnBg};color:${st.companionDock === 'composer' ? '#090d16' : c.text};border:1px solid ${st.companionDock === 'composer' ? c.primary : c.border};">${esc(t('comp.dockComposer'))}</button>
-              <button class="agy-dock-btn agy-btn" type="button" data-dock="corner" style="background:${st.companionDock === 'corner' ? c.primary : c.btnBg};color:${st.companionDock === 'corner' ? '#090d16' : c.text};border:1px solid ${st.companionDock === 'corner' ? c.primary : c.border};">${esc(t('comp.dockCorner'))}</button>
+              <button class="agy-dock-btn agy-btn" type="button" data-dock="composer" style="background:${st.companionDock === 'composer' ? c.primary : c.btnBg};color:${st.companionDock === 'composer' ? c.onPrimary : c.text};border:1px solid ${st.companionDock === 'composer' ? c.primary : c.border};">${esc(t('comp.dockComposer'))}</button>
+              <button class="agy-dock-btn agy-btn" type="button" data-dock="corner" style="background:${st.companionDock === 'corner' ? c.primary : c.btnBg};color:${st.companionDock === 'corner' ? c.onPrimary : c.text};border:1px solid ${st.companionDock === 'corner' ? c.primary : c.border};">${esc(t('comp.dockCorner'))}</button>
             </div>
             <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:${c.muted};">
               ${esc(t('comp.size'))}
@@ -1413,7 +1451,7 @@
             <div style="font-size:12px;color:${c.muted};">${esc(t('pack.desc'))}</div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <button id="agy-pack-download" class="agy-btn" type="button" style="background:${c.primary};color:#090d16;border:1px solid transparent;font-weight:600;">${esc(t('pack.download'))}</button>
+            <button id="agy-pack-download" class="agy-btn" type="button" style="background:${c.primary};color:${c.onPrimary};border:1px solid transparent;font-weight:600;">${esc(t('pack.download'))}</button>
             <button id="agy-export-btn" class="agy-btn" type="button" style="background:${c.btnBg};border:1px solid ${c.border};color:${c.text};">${esc(t('pack.copyJson'))}</button>
             <button id="agy-import-toggle" class="agy-btn" type="button" style="background:${c.btnBg};border:1px solid ${c.border};color:${c.text};">${esc(t('pack.pasteJson'))}</button>
             <button id="agy-reset-btn" class="agy-btn" type="button" style="background:${c.dangerBg};border:1px solid ${c.dangerBorder};color:${c.dangerText};">${esc(t('pack.resetAll'))}</button>
@@ -1430,18 +1468,56 @@
           <textarea id="agy-import-text" rows="4" placeholder="${esc(t('pack.pastePlaceholder'))}" style="width:100%;background:${c.inputBg};color:${c.text};border:1px solid ${c.accentBorder};border-radius:8px;padding:8px 10px;font-family:monospace;font-size:12px;resize:vertical;"></textarea>
           <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;">
             <span id="agy-import-msg" style="font-size:12px;color:${c.dangerText};"></span>
-            <button id="agy-import-apply" class="agy-btn" type="button" style="background:${c.primary};color:#090d16;font-weight:600;border:none;">${esc(t('pack.applyJson'))}</button>
+            <button id="agy-import-apply" class="agy-btn" type="button" style="background:${c.primary};color:${c.onPrimary};font-weight:600;border:none;">${esc(t('pack.applyJson'))}</button>
           </div>
         </div>
       </div>
     `;
   }
 
+  function buildStudioExportPack() {
+    const stNow = typeof AGY.getState === 'function' ? AGY.getState() : {};
+    const ne = AGY.mod && AGY.mod.nativeEditor;
+    let nativeTheme = null;
+    if (ne && typeof ne.getDraft === 'function' && typeof ne.toCleanNativeThemeObj === 'function') {
+      try {
+        const d = ne.getDraft();
+        const effMode = typeof ne.resolveEffectiveMode === 'function'
+          ? ne.resolveEffectiveMode(d.mode, d.seeds && d.seeds.background)
+          : (d.mode === 'light' ? 'light' : 'dark');
+        nativeTheme = ne.toCleanNativeThemeObj(d, d.id, effMode);
+      } catch (e) {}
+    }
+    const pack = {
+      version: 3,
+      schema: '3.0',
+      exportedAt: new Date().toISOString(),
+      name: (nativeTheme && nativeTheme.label) || stNow.themeName || 'Custom Theme',
+      config: stNow
+    };
+    if (nativeTheme) pack.nativeTheme = nativeTheme;
+    return pack;
+  }
+
   function applyImportedConfigText(rawText) {
-    const parsed = JSON.parse(String(rawText || '').trim());
+    const parsed = JSON.parse(String(rawText || '').replace(/^\uFEFF/, '').trim());
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error(t('status.configMustBeObj'));
     }
+    const ne = AGY.mod && AGY.mod.nativeEditor;
+    const hasNativeTheme = Boolean(parsed.nativeTheme && typeof parsed.nativeTheme === 'object' && !Array.isArray(parsed.nativeTheme));
+    const isDirectNativeTheme = !hasNativeTheme && Boolean(parsed.seeds && typeof parsed.seeds === 'object' && !Array.isArray(parsed.seeds));
+
+    let syncedDraft = null;
+    if ((hasNativeTheme || isDirectNativeTheme) && ne) {
+      try {
+        const rawNative = hasNativeTheme ? parsed.nativeTheme : parsed;
+        if (typeof ne.setDraft === 'function') {
+          syncedDraft = ne.setDraft(rawNative);
+        }
+      } catch (e) {}
+    }
+
     const source = (parsed.config && typeof parsed.config === 'object' && !Array.isArray(parsed.config))
       ? parsed.config
       : parsed;
@@ -1450,6 +1526,32 @@
     keys.forEach((k) => {
       if (hasOwn(source, k) && source[k] !== undefined) allowed[k] = source[k];
     });
+
+    // If importing a direct /theme JSON (seeds) or native-only pack without config, derive customPalette
+    if (Object.keys(allowed).length === 0 && (hasNativeTheme || isDirectNativeTheme)) {
+      if (ne && typeof ne.draftToAgyThemePack === 'function') {
+        const derived = ne.draftToAgyThemePack(syncedDraft || (hasNativeTheme ? parsed.nativeTheme : parsed));
+        if (derived && derived.config && typeof derived.config === 'object') {
+          keys.forEach((k) => {
+            if (hasOwn(derived.config, k) && derived.config[k] !== undefined) {
+              allowed[k] = derived.config[k];
+            }
+          });
+        }
+      } else {
+        const ns = (hasNativeTheme ? parsed.nativeTheme.seeds : parsed.seeds) || {};
+        const isLight = String((hasNativeTheme ? parsed.nativeTheme.mode : parsed.mode) || '').toLowerCase() === 'light';
+        allowed.colorMode = 'preset';
+        allowed.customPalette = {
+          isLight,
+          primary: ns.primary || (isLight ? '#2563eb' : '#38bdf8'),
+          secondary: ns.link || ns.primary || (isLight ? '#0891b2' : '#818cf8'),
+          textColor: ns.foreground || (isLight ? '#0f172a' : '#f8fafc'),
+          uiTextColor: ns.foreground || (isLight ? '#0f172a' : '#f8fafc')
+        };
+      }
+    }
+
     if (Object.keys(allowed).length === 0) {
       throw new Error(t('status.noRecognizedFields'));
     }
@@ -2135,16 +2237,10 @@
     const downloadBtn = body.querySelector('#agy-pack-download');
     if (downloadBtn) {
       downloadBtn.addEventListener('click', () => {
-        const stNow = AGY.getState();
-        const pack = {
-          version: 2,
-          schema: '2.1',
-          exportedAt: new Date().toISOString(),
-          config: stNow
-        };
+        const pack = buildStudioExportPack();
         const blob = new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
-        const slug = String(stNow.themeName || 'custom').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'custom';
+        const slug = String(pack.name || 'custom').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'custom';
         const filename = `${slug}.agytheme.json`;
         const a = document.createElement('a');
         a.href = url;
@@ -2166,7 +2262,7 @@
 
     if (exportBtn) {
       exportBtn.addEventListener('click', () => {
-        const json = JSON.stringify({ version: 2, schema: '2.1', config: AGY.getState() }, null, 2);
+        const json = JSON.stringify(buildStudioExportPack(), null, 2);
         if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
           navigator.clipboard.writeText(json).then(() => {
             exportBtn.textContent = t('pack.copied');
@@ -2380,6 +2476,8 @@
   AGY.mod.studio = {
     VALID_STUDIO_TABS,
     getActiveTab: () => activeTab,
+    getPaletteColors,
+    buildStudioExportPack,
     open,
     close,
     toggle,

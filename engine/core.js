@@ -2053,6 +2053,9 @@
     if (_AGY.mod.companion && typeof _AGY.mod.companion.destroy === 'function') {
       try { _AGY.mod.companion.destroy(); } catch (e) {}
     }
+    if (_AGY.mod.nativeEditor && typeof _AGY.mod.nativeEditor.destroy === 'function') {
+      try { _AGY.mod.nativeEditor.destroy(); } catch (e) {}
+    }
     resetOverlayCache();
     if (!keepDom) {
       [GLASS_LAYER_ID, HOLE_LAYER_ID].forEach((id) => {
@@ -2630,7 +2633,7 @@
     document.querySelectorAll('[data-agy-sheet-hole]').forEach((el) => delete el.dataset.agySheetHole);
     document.querySelectorAll('[data-agy-main-hole]').forEach((el) => delete el.dataset.agyMainHole);
     resetOverlayCache();
-    [GLASS_LAYER_ID, HOLE_LAYER_ID, 'agy-native-preview-vars', 'agy-custom-theme-modal-backdrop', 'agy-custom-theme-modal-dialog', 'agy-custom-theme-sidebar-btn', 'agy-custom-theme-settings-btn'].forEach((id) => {
+    [GLASS_LAYER_ID, HOLE_LAYER_ID, 'agy-native-preview-vars', 'agy-studio-style', 'agy-custom-theme-modal-backdrop', 'agy-custom-theme-modal-dialog', 'agy-custom-theme-sidebar-btn', 'agy-custom-theme-settings-btn'].forEach((id) => {
       const stale = document.getElementById(id);
       if (stale) stale.remove();
     });
