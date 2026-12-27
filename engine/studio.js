@@ -32,11 +32,18 @@
   const PREVIEW_STATES = ['idle', 'working', 'done', 'sleeping', 'poke'];
 
   let activeTab = 'appearance';
+  let hasOpenedOnce = false;
   let statusBanner = '';
   let statusIsError = false;
   let builderExpanded = false;
   let previewMode = 'idle';
   let lastRenderedLang = '';
+
+  function clearNativeLivePreview() {
+    if (AGY.mod && AGY.mod.nativeEditor && typeof AGY.mod.nativeEditor.clearLivePreview === 'function') {
+      try { AGY.mod.nativeEditor.clearLivePreview(); } catch (e) {}
+    }
+  }
 
   function hasOwn(obj, k) {
     return Boolean(obj && typeof k === 'string' && Object.prototype.hasOwnProperty.call(obj, k));
@@ -377,6 +384,11 @@
       closeBtn.addEventListener('click', () => close());
     }
 
+    // Always roll back Native /theme live preview vars when closed via Esc, backdrop click, or close()
+    dialog.addEventListener('close', () => {
+      clearNativeLivePreview();
+    });
+
     // Progressive enhancement fallback ONLY when native closedBy is unsupported
     if (!('closedBy' in HTMLDialogElement.prototype)) {
       let downOutside = false;
@@ -491,6 +503,7 @@
     const fxActive = st.ambientFx !== 'off' || st.composerAura || st.typingSparks || st.horizonGlow;
     const compActive = Boolean(st.companionEnabled);
     const tabs = [
+      { id: 'native', label: t('studio.tab.native'), dot: false },
       { id: 'appearance', label: t('studio.tab.appearance'), dot: false },
       { id: 'fx', label: t('studio.tab.fx'), dot: fxActive },
       { id: 'companion', label: t('studio.tab.companion'), dot: compActive }
@@ -2264,7 +2277,11 @@
     ` : '';
 
     let tabHtml = '';
-    if (activeTab === 'fx') tabHtml = renderFxTab(st, theme, c);
+    if (activeTab === 'native') {
+      tabHtml = (AGY.mod.nativeEditor && typeof AGY.mod.nativeEditor.render === 'function')
+        ? AGY.mod.nativeEditor.render(st, theme, c)
+        : '';
+    } else if (activeTab === 'fx') tabHtml = renderFxTab(st, theme, c);
     else if (activeTab === 'companion') tabHtml = renderCompanionTab(st, theme, c);
     else tabHtml = renderAppearanceTab(st, theme, c);
 
@@ -2283,18 +2300,27 @@
       });
     }
 
-    if (activeTab === 'fx') bindFxEvents(body);
+    if (activeTab === 'native') {
+      if (AGY.mod.nativeEditor && typeof AGY.mod.nativeEditor.bind === 'function') {
+        AGY.mod.nativeEditor.bind(body, st, theme, c, { rerender: render, setStatus });
+      }
+    } else if (activeTab === 'fx') bindFxEvents(body);
     else if (activeTab === 'companion') bindCompanionEvents(body);
     else bindAppearanceEvents(body, st, theme, c);
 
     body.scrollTop = prevScroll;
   }
 
-  const VALID_STUDIO_TABS = new Set(['appearance', 'fx', 'companion']);
+  const VALID_STUDIO_TABS = new Set(['native', 'appearance', 'fx', 'companion']);
 
   function open(tab) {
     if (typeof tab === 'string' && VALID_STUDIO_TABS.has(tab)) {
       activeTab = tab;
+      hasOpenedOnce = true;
+    } else if (!hasOpenedOnce) {
+      const stInit = typeof AGY.getState === 'function' ? AGY.getState() : {};
+      activeTab = stInit.colorMode === 'follow_host' ? 'native' : 'appearance';
+      hasOpenedOnce = true;
     }
     const dialog = ensureDialog();
     render(false);
@@ -2308,6 +2334,7 @@
   }
 
   function close() {
+    clearNativeLivePreview();
     const dialog = document.getElementById(DIALOG_ID);
     if (dialog && dialog.open) {
       try { dialog.close(); } catch (e) { dialog.removeAttribute('open'); }
@@ -2338,12 +2365,27 @@
   }
 
   function destroy() {
+    clearNativeLivePreview();
+    if (AGY.mod && AGY.mod.nativeEditor && typeof AGY.mod.nativeEditor.destroy === 'function') {
+      try { AGY.mod.nativeEditor.destroy(); } catch (e) {}
+    }
     close();
+    hasOpenedOnce = false;
     const dialog = document.getElementById(DIALOG_ID);
     if (dialog) dialog.remove();
     const style = document.getElementById(STYLE_ID);
     if (style) style.remove();
   }
 
-  AGY.mod.studio = { open, close, toggle, sync, destroy, applyScenePreset, applyImportedConfigText };
+  AGY.mod.studio = {
+    VALID_STUDIO_TABS,
+    getActiveTab: () => activeTab,
+    open,
+    close,
+    toggle,
+    sync,
+    destroy,
+    applyScenePreset,
+    applyImportedConfigText
+  };
 })();
