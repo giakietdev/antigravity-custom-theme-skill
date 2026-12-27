@@ -335,7 +335,13 @@
     const dayTheme = resolveThemeKey(localStorage.getItem(STORAGE_DAY_THEME) || init.dayTheme, defaultDay);
     const nightTheme = resolveThemeKey(localStorage.getItem(STORAGE_NIGHT_THEME) || init.nightTheme, defaultNight);
     const language = sanitizeLanguage(localStorage.getItem(STORAGE_LANGUAGE) ?? init.language ?? 'en');
-    const rawColorMode = String(localStorage.getItem(STORAGE_COLOR_MODE) ?? init.colorMode ?? 'preset');
+    const savedColorMode = localStorage.getItem(STORAGE_COLOR_MODE);
+    const hasLegacyPresetState = Boolean(
+      localStorage.getItem(STORAGE_THEME) ||
+      (typeof init.themeName === 'string' && init.themeName.trim())
+    );
+    const defaultColorMode = hasLegacyPresetState ? 'preset' : 'follow_host';
+    const rawColorMode = String(savedColorMode ?? init.colorMode ?? defaultColorMode);
     const colorMode = rawColorMode === 'follow_host' ? 'follow_host' : 'preset';
     const rawAccentMode = String(localStorage.getItem(STORAGE_ACCENT_MODE) ?? init.accentMode ?? 'theme');
     const accentMode = rawAccentMode === 'follow_model' ? 'follow_model' : 'theme';
@@ -910,7 +916,7 @@
       dayTheme: defaultDay,
       nightTheme: defaultNight,
       language: 'en',
-      colorMode: 'preset',
+      colorMode: 'follow_host',
       accentMode: 'theme',
       horizonGlow: false
     });
@@ -1616,26 +1622,39 @@
           background: transparent !important;
           background-color: transparent !important;
         }
-        body:not([data-has-browser-hole="true"]) .agy-shell .agy-sheet:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))),
-        body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] .agy-sheet:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))) {
+        body:not([data-has-browser-hole="true"]) .agy-shell .agy-sheet:not([data-has-browser-hole="true"]):not([data-agy-sheet-hole="1"]),
+        body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] .agy-sheet:not([data-has-browser-hole="true"]):not([data-agy-sheet-hole="1"]) {
           background: transparent !important;
           background-color: transparent !important;
           background-image: none !important;
         }
-        body:not([data-has-browser-hole="true"]) .agy-shell [data-main-content-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))),
+        body:not([data-has-browser-hole="true"]) .agy-shell [data-main-content-body="true"]:not([data-has-browser-hole="true"]):not([data-agy-main-hole="1"]),
         body:not([data-has-browser-hole="true"]) .agy-shell [data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not([data-agy-panel-hole="1"]),
         body:not([data-has-browser-hole="true"]) .agy-shell .bg-sidebar:not(.surface-opaque):not([data-has-browser-hole="true"]),
         body:not([data-has-browser-hole="true"]) .agy-shell [data-main-content-header="true"]:not([data-has-browser-hole="true"]) {
           background: color-mix(in srgb, var(--background) ${veilPct}%, transparent) !important;
           background-image: none !important;
         }
-        body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-main-content-body="true"]:not([data-has-browser-hole="true"]):not(:has([data-browser-hole]:not([data-browser-hole="false"]))),
+        body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-main-content-body="true"]:not([data-has-browser-hole="true"]):not([data-agy-main-hole="1"]),
         body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-side-panel-body="true"]:not([data-has-browser-hole="true"]):not([data-agy-panel-hole="1"]),
         body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] .bg-sidebar:not(.surface-opaque):not([data-has-browser-hole="true"]),
         body[data-has-browser-hole="true"] .agy-shell[data-agy-hole-active="1"] [data-main-content-header="true"]:not([data-has-browser-hole="true"]) {
           background: color-mix(in srgb, var(--background) ${veilPct}%, transparent) !important;
           background-image: none !important;
         }
+      ` : '';
+
+      // Opt-in Composer Ornament border/sticker in Follow Host: never overrides native --card background or wallpapers
+      const hostOrnamentBorder = st.inputStyle === 'double_gold'
+        ? 'rgba(245, 158, 11, 0.58)'
+        : `var(--agy-accent, ${mainTheme.primary || '#38bdf8'})`;
+      const hostComposerOrnamentCss = st.inputStyle !== 'minimal' ? `
+        .surface-composer {
+          position: relative !important;
+          border-radius: 16px !important;
+          box-shadow: 0 0 0 1px ${hostOrnamentBorder}, 0 0 14px var(--agy-accent-glow, ${mainTheme.glow || 'rgba(56, 189, 248, 0.20)'}) !important;
+        }
+        ${showInputSticker ? inputStickerCss : ''}
       ` : '';
 
       styleEl.textContent = `
@@ -1647,6 +1666,7 @@
           backdrop-filter: none !important;
         }
         ${hostFxVeilCss}
+        ${hostComposerOrnamentCss}
         ${avatarCss}
         ${typographyCss}
         ${composerAuraCss}
@@ -1951,10 +1971,42 @@
     });
   }
 
-  function openStudio() {
-    if (_AGY.mod.studio && typeof _AGY.mod.studio.open === 'function') {
-      _AGY.mod.studio.open();
+  const STUDIO_LOAD_LOCK_MS = 1500;
+  let studioLoadInflightUntil = 0;
+
+  function requestLazyStudio(action, tab) {
+    const now = Date.now();
+    if (now < studioLoadInflightUntil) return false;
+    if (typeof window.agyLoadStudio === 'function') {
+      studioLoadInflightUntil = now + STUDIO_LOAD_LOCK_MS;
+      try {
+        const req = { action: action === 'toggle' ? 'toggle' : 'open' };
+        if (typeof tab === 'string' && tab) req.tab = tab;
+        window.agyLoadStudio(JSON.stringify(req));
+        return true;
+      } catch (e) {
+        studioLoadInflightUntil = 0;
+      }
     }
+    return false;
+  }
+
+  function openStudio(tab) {
+    if (_AGY.mod.studio && typeof _AGY.mod.studio.open === 'function') {
+      studioLoadInflightUntil = 0;
+      _AGY.mod.studio.open(tab);
+      return;
+    }
+    requestLazyStudio('open', tab);
+  }
+
+  function toggleStudio(tab) {
+    if (_AGY.mod.studio && typeof _AGY.mod.studio.toggle === 'function') {
+      studioLoadInflightUntil = 0;
+      _AGY.mod.studio.toggle(tab);
+      return;
+    }
+    requestLazyStudio('toggle', tab);
   }
 
   function disposeRuntime({ keepDom = false } = {}) {
@@ -2025,6 +2077,7 @@
     [
       'antigravity-custom-theme-active',
       'agy-accent-vars',
+      'agy-native-preview-vars',
       GLASS_LAYER_ID,
       HOLE_LAYER_ID,
       'agy-custom-theme-sidebar-btn',
@@ -2036,6 +2089,9 @@
       const el = document.getElementById(id);
       if (el) el.remove();
     });
+    studioLoadInflightUntil = 0;
+    window.__AGY_STUDIO_LOADED__ = false;
+    try { delete window.__AGY_RUNTIME__; } catch (e) { window.__AGY_RUNTIME__ = undefined; }
     document.querySelectorAll('[data-agy-scroll-bound]').forEach((el) => {
       delete el.dataset.agyScrollBound;
       el.classList.remove('agy-scrolled');
@@ -2045,6 +2101,12 @@
     });
     document.querySelectorAll('[data-agy-panel-hole]').forEach((el) => {
       delete el.dataset.agyPanelHole;
+    });
+    document.querySelectorAll('[data-agy-sheet-hole]').forEach((el) => {
+      delete el.dataset.agySheetHole;
+    });
+    document.querySelectorAll('[data-agy-main-hole]').forEach((el) => {
+      delete el.dataset.agyMainHole;
     });
     const shell = document.querySelector('.agy-shell');
     if (shell) {
@@ -2243,18 +2305,24 @@
     const hasHoleAttr = document.body.getAttribute('data-has-browser-hole') === 'true';
     const holeEl = hasHoleAttr ? shell.querySelector('[data-browser-hole]:not([data-browser-hole="false"])') : null;
     const sideBody = shell.querySelector('[data-side-panel-body="true"]');
+    const sheetEl = shell.querySelector('.agy-sheet');
+    const mainBody = shell.querySelector('[data-main-content-body="true"]');
 
-    if (sideBody) {
-      const sideHasHole = Boolean(
-        (holeEl && typeof sideBody.contains === 'function' && sideBody.contains(holeEl)) ||
-        (hasHoleAttr && sideBody.querySelector('[data-browser-hole]:not([data-browser-hole="false"])'))
+    const syncHoleContainerAttr = (el, dataKey) => {
+      if (!el) return;
+      const containsHole = Boolean(
+        (holeEl && typeof el.contains === 'function' && el.contains(holeEl)) ||
+        (hasHoleAttr && typeof el.querySelector === 'function' && el.querySelector('[data-browser-hole]:not([data-browser-hole="false"])'))
       );
-      if (sideHasHole) {
-        if (sideBody.dataset.agyPanelHole !== '1') sideBody.dataset.agyPanelHole = '1';
-      } else if (sideBody.dataset.agyPanelHole) {
-        delete sideBody.dataset.agyPanelHole;
+      if (containsHole) {
+        if (el.dataset[dataKey] !== '1') el.dataset[dataKey] = '1';
+      } else if (el.dataset[dataKey]) {
+        delete el.dataset[dataKey];
       }
-    }
+    };
+    syncHoleContainerAttr(sideBody, 'agyPanelHole');
+    syncHoleContainerAttr(sheetEl, 'agySheetHole');
+    syncHoleContainerAttr(mainBody, 'agyMainHole');
 
     if (holeEl) {
       if (window.__AGY_SHELL_RO__ && window.__AGY_HOLE_EL__ !== holeEl) {
@@ -2502,6 +2570,7 @@
   _AGY.compressWallpaperFile = compressWallpaperFile;
   _AGY.compressAvatarFile = compressAvatarFile;
   _AGY.openStudio = openStudio;
+  _AGY.toggleStudio = toggleStudio;
   _AGY.uploadMediaFile = uploadMediaFile;
   _AGY.deleteMediaFile = deleteMediaFile;
   _AGY.resolveMediaUrl = resolveMediaUrl;
@@ -2534,11 +2603,7 @@
       if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && (e.code === 'KeyT' || String(e.key || '').toLowerCase() === 't')) {
         e.preventDefault();
         e.stopPropagation();
-        if (_AGY.mod.studio && typeof _AGY.mod.studio.toggle === 'function') {
-          _AGY.mod.studio.toggle();
-        } else {
-          openStudio();
-        }
+        toggleStudio();
       }
     }, { signal: sig });
 
@@ -2562,8 +2627,10 @@
     document.querySelectorAll('[data-agy-scroll-bound]').forEach((el) => delete el.dataset.agyScrollBound);
     document.querySelectorAll('[data-agy-tbo-mounted]').forEach((el) => delete el.dataset.agyTboMounted);
     document.querySelectorAll('[data-agy-panel-hole]').forEach((el) => delete el.dataset.agyPanelHole);
+    document.querySelectorAll('[data-agy-sheet-hole]').forEach((el) => delete el.dataset.agySheetHole);
+    document.querySelectorAll('[data-agy-main-hole]').forEach((el) => delete el.dataset.agyMainHole);
     resetOverlayCache();
-    [GLASS_LAYER_ID, HOLE_LAYER_ID, 'agy-custom-theme-modal-backdrop', 'agy-custom-theme-modal-dialog', 'agy-custom-theme-sidebar-btn', 'agy-custom-theme-settings-btn'].forEach((id) => {
+    [GLASS_LAYER_ID, HOLE_LAYER_ID, 'agy-native-preview-vars', 'agy-custom-theme-modal-backdrop', 'agy-custom-theme-modal-dialog', 'agy-custom-theme-sidebar-btn', 'agy-custom-theme-settings-btn'].forEach((id) => {
       const stale = document.getElementById(id);
       if (stale) stale.remove();
     });

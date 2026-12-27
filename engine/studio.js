@@ -2290,7 +2290,12 @@
     body.scrollTop = prevScroll;
   }
 
-  function open() {
+  const VALID_STUDIO_TABS = new Set(['appearance', 'fx', 'companion']);
+
+  function open(tab) {
+    if (typeof tab === 'string' && VALID_STUDIO_TABS.has(tab)) {
+      activeTab = tab;
+    }
     const dialog = ensureDialog();
     render(false);
     if (!dialog.open) {
@@ -2309,12 +2314,17 @@
     }
   }
 
-  function toggle() {
+  function toggle(tab) {
     const dialog = document.getElementById(DIALOG_ID);
     if (dialog && dialog.open) {
+      if (typeof tab === 'string' && VALID_STUDIO_TABS.has(tab) && tab !== activeTab) {
+        activeTab = tab;
+        render(false);
+        return;
+      }
       close();
     } else {
-      open();
+      open(tab);
     }
   }
 

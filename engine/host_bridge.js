@@ -5,6 +5,27 @@
   const ACCENT_STYLE_ID = 'agy-accent-vars';
   const MODEL_TRIGGER_SELECTOR = 'button[data-testid="model-selector-trigger"]';
 
+  const HOST_SYNTAX_VARS = [
+    ['comment', '--syntax-comment'],
+    ['punctuation', '--syntax-punctuation'],
+    ['property', '--syntax-property'],
+    ['deleted', '--syntax-deleted'],
+    ['inserted', '--syntax-inserted'],
+    ['tag', '--syntax-tag'],
+    ['constant', '--syntax-constant'],
+    ['number', '--syntax-number'],
+    ['string', '--syntax-string'],
+    ['attrName', '--syntax-attr-name'],
+    ['builtin', '--syntax-builtin'],
+    ['operator', '--syntax-operator'],
+    ['variable', '--syntax-variable'],
+    ['attrValue', '--syntax-attr-value'],
+    ['keyword', '--syntax-keyword'],
+    ['function', '--syntax-function'],
+    ['className', '--syntax-class-name'],
+    ['regex', '--syntax-regex']
+  ];
+
   const MODEL_FAMILIES = [
     { family: 'claude', re: /\b(claude|opus|sonnet|haiku|anthropic)\b/i, primary: '#e07a5f', secondary: '#f59e0b' },
     { family: 'carbon', re: /\bcarbon\b/i, primary: '#8b5cf6', secondary: '#c084fc' },
@@ -167,6 +188,33 @@
       background, foreground, primary, primaryFg, secondaryFg, mutedFg,
       sidebar, card, cardBorder, border, link, homeGlow, colorScheme, isLight
     };
+  }
+
+  function readHostSyntaxTokens() {
+    const root = typeof document !== 'undefined' ? document.documentElement : null;
+    const body = typeof document !== 'undefined' ? document.body : null;
+    const rootStyle = root && root.style ? root.style : null;
+    const bodyStyle = body && body.style ? body.style : null;
+    let rootComputed = null;
+    let bodyComputed = null;
+    if (typeof getComputedStyle === 'function') {
+      try { if (root) rootComputed = getComputedStyle(root); } catch (e) {}
+      try { if (body) bodyComputed = getComputedStyle(body); } catch (e) {}
+    }
+
+    const bgVal = readCssVar(rootStyle, rootComputed, '--background') || readCssVar(bodyStyle, bodyComputed, '--background');
+    const bgRgb = parseCssColor(bgVal) || [15, 23, 42];
+    const out = {};
+    for (let i = 0; i < HOST_SYNTAX_VARS.length; i++) {
+      const key = HOST_SYNTAX_VARS[i][0];
+      const cssVar = HOST_SYNTAX_VARS[i][1];
+      const rawVal = readCssVar(rootStyle, rootComputed, cssVar) || readCssVar(bodyStyle, bodyComputed, cssVar);
+      const rgb = parseCssColor(rawVal, bgRgb);
+      if (rgb) {
+        out[key] = toHex(rgb);
+      }
+    }
+    return out;
   }
 
   function computeHostFingerprint(raw) {
@@ -511,7 +559,9 @@
   }
 
   AGY.mod.hostBridge = {
+    readRawHostTokens,
     readHostTheme,
+    readHostSyntaxTokens,
     resolveModelAccent,
     readModelLabel,
     getDetectedModel,
