@@ -26,6 +26,7 @@ const MAX_THEMES_PER_PLUGIN = 32;
 const MAX_THEME_JSON_BYTES = 64 * 1024; // 64 KiB
 const MAX_SVG_BYTES = 512 * 1024; // 512 KiB
 const MAX_RASTER_BYTES = 4 * 1024 * 1024; // 4 MiB
+const DEFAULT_ORPHAN_GRACE_MS = 60 * 1000; // 60s grace window for freshly uploaded draft assets
 
 const THEME_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 const WIN_RESERVED_DEVICE_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
@@ -462,6 +463,7 @@ function isValidThemeId(id) {
 
 function slugifyThemeId(input, fallback = 'custom-theme') {
     let slug = String(input || '')
+        .replace(/[đĐ]/g, 'd')
         .toLowerCase()
         .normalize('NFKD')
         .replace(/[\u0300-\u036f]/g, '')
@@ -472,6 +474,17 @@ function slugifyThemeId(input, fallback = 'custom-theme') {
     if (!slug || !/^[a-z0-9]/.test(slug)) slug = fallback;
     if (WIN_RESERVED_DEVICE_RE.test(slug)) slug = `${slug}-theme`;
     return slug.slice(0, 48);
+}
+
+function buildPairedThemeIds(baseId) {
+    const normalized = slugifyThemeId(baseId);
+    // Reserve 6 chars for '-light' so both paired IDs fit strictly within 48 chars and never collide
+    let stem = normalized.replace(/-(?:dark|light)$/, '').slice(0, 42).replace(/[-_]+$/g, '');
+    if (!stem || !/^[a-z0-9]/.test(stem)) stem = 'custom-theme';
+    return {
+        darkId: `${stem}-dark`,
+        lightId: `${stem}-light`,
+    };
 }
 
 // ============================================================================
@@ -881,8 +894,7 @@ function compileFromBuiltInPreset(presetName, presetObj, options = {}) {
             ? { label: baseLabel, mode: 'light', seeds: extracted.seeds, wallpapers }
             : synthesizeOppositeModeInput({ label: baseLabel, seeds: extracted.seeds, wallpapers }, 'light');
 
-        const darkId = slugifyThemeId(`${baseId.replace(/-(dark|light)$/, '')}-dark`);
-        const lightId = slugifyThemeId(`${baseId.replace(/-(dark|light)$/, '')}-light`);
+        const { darkId, lightId } = buildPairedThemeIds(baseId);
 
         const darkCompiled = compileNativeTheme(darkInput, {
             id: darkId,
@@ -935,6 +947,94 @@ function compileFromAgyThemePack(packObj, options = {}) {
     if (!packObj || typeof packObj !== 'object' || Array.isArray(packObj)) {
         throw createHttpError(400, 'INVALID_PACK', 'Expected a JSON object for .agytheme.json pack.');
     }
+
+    // Prefer nativeTheme (v3 pack) or direct /theme JSON (with seeds) to preserve all 18 syntax tokens & 13 extra seeds
+    const hasNativeTheme = Boolean(
+        packObj.nativeTheme && typeof packObj.nativeTheme === 'object' && !Array.isArray(packObj.nativeTheme)
+    );
+    const isDirectNativeTheme = !hasNativeTheme && Boolean(
+        packObj.seeds && typeof packObj.seeds === 'object' && !Array.isArray(packObj.seeds)
+    );
+
+    if (hasNativeTheme || isDirectNativeTheme) {
+        const nativeSrc = hasNativeTheme ? packObj.nativeTheme : packObj;
+        const rawLabel = typeof options.label === 'string' && options.label.trim()
+            ? options.label.trim()
+            : (typeof nativeSrc.label === 'string' && nativeSrc.label.trim()
+                ? nativeSrc.label.trim()
+                : (typeof packObj.name === 'string' && packObj.name.trim() ? packObj.name.trim() : 'Custom Studio Theme'));
+        const baseId = typeof options.id === 'string' && options.id.trim()
+            ? options.id.trim()
+            : (typeof nativeSrc.id === 'string' && nativeSrc.id.trim() ? nativeSrc.id.trim() : slugifyThemeId(rawLabel));
+
+        const srcBgTuple = nativeSrc.seeds && nativeSrc.seeds.background ? toRgbaTuple(nativeSrc.seeds.background) : null;
+        const inferredMode = srcBgTuple && relLuminance(srcBgTuple) > 0.45 ? 'light' : 'dark';
+        const rawSrcMode = String(nativeSrc.mode || '').toLowerCase();
+        const sourceMode = rawSrcMode === 'light' || rawSrcMode === 'dark' ? rawSrcMode : inferredMode;
+        const requestedMode = String(options.mode || 'auto').toLowerCase();
+        const effectiveWallpapers = options.wallpapers !== undefined
+            ? (options.wallpapers && typeof options.wallpapers === 'object' ? options.wallpapers : {})
+            : (nativeSrc.wallpapers && typeof nativeSrc.wallpapers === 'object' ? nativeSrc.wallpapers : {});
+
+        if (requestedMode === 'pair') {
+            const { darkId, lightId } = buildPairedThemeIds(baseId);
+            const darkInput = sourceMode === 'dark'
+                ? { ...nativeSrc, label: rawLabel, mode: 'dark', wallpapers: effectiveWallpapers }
+                : synthesizeOppositeModeInput(
+                      { label: rawLabel, seeds: nativeSrc.seeds || {}, wallpapers: effectiveWallpapers },
+                      'dark'
+                  );
+            const lightInput = sourceMode === 'light'
+                ? { ...nativeSrc, label: rawLabel, mode: 'light', wallpapers: effectiveWallpapers }
+                : synthesizeOppositeModeInput(
+                      { label: rawLabel, seeds: nativeSrc.seeds || {}, wallpapers: effectiveWallpapers },
+                      'light'
+                  );
+
+            const darkCompiled = compileNativeTheme(darkInput, {
+                id: darkId,
+                label: rawLabel,
+                mode: 'dark',
+                rejectReserved: options.rejectReserved,
+            });
+            const lightCompiled = compileNativeTheme(lightInput, {
+                id: lightId,
+                label: rawLabel,
+                mode: 'light',
+                rejectReserved: options.rejectReserved,
+            });
+            return {
+                paired: true,
+                themes: [darkCompiled.theme, lightCompiled.theme],
+                audits: [darkCompiled.audit, lightCompiled.audit],
+                warnings: [...darkCompiled.warnings, ...lightCompiled.warnings],
+                rawWallpaper: '',
+            };
+        }
+
+        const targetMode = requestedMode === 'light' || requestedMode === 'dark' ? requestedMode : sourceMode;
+        const input = targetMode === sourceMode
+            ? { ...nativeSrc, label: rawLabel, mode: targetMode, wallpapers: effectiveWallpapers }
+            : synthesizeOppositeModeInput(
+                  { label: rawLabel, seeds: nativeSrc.seeds || {}, wallpapers: effectiveWallpapers },
+                  targetMode
+              );
+
+        const compiled = compileNativeTheme(input, {
+            id: baseId,
+            label: rawLabel,
+            mode: targetMode,
+            rejectReserved: options.rejectReserved,
+        });
+        return {
+            paired: false,
+            themes: [compiled.theme],
+            audits: [compiled.audit],
+            warnings: compiled.warnings,
+            rawWallpaper: '',
+        };
+    }
+
     const cfg = packObj.config && typeof packObj.config === 'object' ? packObj.config : packObj;
     const builtInThemes = options.builtInThemes || {};
     const themeName = typeof cfg.themeName === 'string' && cfg.themeName.trim() ? cfg.themeName.trim() : 'Custom Pack';
@@ -967,7 +1067,7 @@ function compileFromAgyThemePack(packObj, options = {}) {
 // ============================================================================
 
 function stripJsonc(text) {
-    const src = String(text || '');
+    const src = String(text || '').replace(/^\uFEFF/, '');
     let out = '';
     let inString = false;
     let i = 0;
@@ -1072,6 +1172,143 @@ function validateAssetFilename(filename) {
     return { filename, ext, contentType: NATIVE_ASSET_MIME_MAP[ext] };
 }
 
+const FORBIDDEN_SVG_TAGS = new Set([
+    'script',
+    'foreignobject',
+    'iframe',
+    'object',
+    'embed',
+    'applet',
+    'meta',
+    'base',
+    'link',
+    'handler',
+]);
+
+const SVG_URL_FUNC_ATTRS = new Set([
+    'fill',
+    'stroke',
+    'filter',
+    'clip-path',
+    'mask',
+    'marker-start',
+    'marker-mid',
+    'marker-end',
+    'cursor',
+    'shape-inside',
+]);
+
+const XML_NAMED_ENTITIES = {
+    amp: '&',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+    tab: '\t',
+    newline: '\n',
+    colon: ':',
+};
+
+function decodeXmlEntities(str) {
+    if (typeof str !== 'string' || !str.includes('&')) return String(str || '');
+    return str.replace(/&(?:#x([0-9a-fA-F]+)|#(\d+)|([a-zA-Z][a-zA-Z0-9]+));?/g, (match, hex, dec, named) => {
+        if (hex) {
+            const cp = parseInt(hex, 16);
+            if (cp > 0 && cp <= 0x10ffff) {
+                try {
+                    return String.fromCodePoint(cp);
+                } catch (_) {
+                    return '\uFFFD';
+                }
+            }
+            return '\uFFFD';
+        }
+        if (dec) {
+            const cp = parseInt(dec, 10);
+            if (cp > 0 && cp <= 0x10ffff) {
+                try {
+                    return String.fromCodePoint(cp);
+                } catch (_) {
+                    return '\uFFFD';
+                }
+            }
+            return '\uFFFD';
+        }
+        if (named) {
+            const key = named.toLowerCase();
+            if (Object.prototype.hasOwnProperty.call(XML_NAMED_ENTITIES, key)) {
+                return XML_NAMED_ENTITIES[key];
+            }
+        }
+        return match;
+    });
+}
+
+function isAllowedSvgUri(rawValue) {
+    const trimmed = String(rawValue || '').trim();
+    if (!trimmed) return false;
+    // Strip ASCII control characters before checking scheme to defeat obfuscated URIs
+    const noCtrl = trimmed.replace(/[\x00-\x1f\x7f]/g, '');
+    if (/^#[^\s"'<>`\\]+$/.test(noCtrl)) return true;
+    if (/^data:image\/(?:png|webp|jpeg|jpg);base64,[A-Za-z0-9+/=\s]+$/i.test(noCtrl)) return true;
+    return false;
+}
+
+function normalizeCssForScan(rawCss) {
+    let s = String(rawCss || '').replace(/\/\*[\s\S]*?\*\//g, ' ');
+    s = s.replace(/\\([0-9a-fA-F]{1,6})\s?|\\(.)/g, (_, hex, ch) => {
+        if (hex) {
+            const cp = parseInt(hex, 16);
+            if (cp > 0 && cp <= 0x10ffff) {
+                try {
+                    return String.fromCodePoint(cp);
+                } catch (_) {
+                    return '';
+                }
+            }
+            return '';
+        }
+        return ch || '';
+    });
+    return s;
+}
+
+function validateSvgCss(rawCss) {
+    const normalized = normalizeCssForScan(rawCss);
+    const compact = normalized.replace(/[\x00-\x1f\x7f]/g, '');
+    if (/@import\b/i.test(compact)) {
+        throw createHttpError(400, 'FORBIDDEN_SVG_XSS', 'SVG CSS must not contain @import rules.');
+    }
+    if (/(?:javascript|vbscript)\s*:/i.test(compact)) {
+        throw createHttpError(400, 'FORBIDDEN_SVG_XSS', 'SVG CSS contains forbidden script URI scheme.');
+    }
+    if (/(?:expression\s*\(|behavior\s*:|-moz-binding\s*:)/i.test(compact)) {
+        throw createHttpError(400, 'FORBIDDEN_SVG_XSS', 'SVG CSS contains forbidden legacy script property.');
+    }
+
+    const urlRe = /url\s*\(/gi;
+    let match;
+    while ((match = urlRe.exec(compact)) !== null) {
+        const start = match.index + match[0].length;
+        const closeIdx = compact.indexOf(')', start);
+        if (closeIdx === -1) {
+            throw createHttpError(400, 'FORBIDDEN_SVG_XSS', 'SVG CSS contains unterminated url().');
+        }
+        let inner = compact.slice(start, closeIdx).trim();
+        if ((inner.startsWith('"') && inner.endsWith('"')) || (inner.startsWith("'") && inner.endsWith("'"))) {
+            inner = inner.slice(1, -1).trim();
+        }
+        if (!isAllowedSvgUri(inner)) {
+            throw createHttpError(
+                400,
+                'FORBIDDEN_SVG_XSS',
+                'SVG CSS url() may only reference #fragment or data:image/(png|webp|jpeg|jpg);base64,...'
+            );
+        }
+        urlRe.lastIndex = closeIdx + 1;
+    }
+}
+
 function validateSvgContent(buffer) {
     if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
         throw createHttpError(400, 'EMPTY_ASSET', 'SVG payload is empty.');
@@ -1090,34 +1327,261 @@ function validateSvgContent(buffer) {
         throw createHttpError(400, 'INVALID_SVG_UTF8', 'SVG must be valid UTF-8 XML.');
     }
 
-    // Reject DTD / entity declarations and script / XSS vectors before anything else
-    if (/<!\s*doctype\b/i.test(text) || /<!\s*entity\b/i.test(text)) {
-        throw createHttpError(400, 'FORBIDDEN_SVG_DTD', 'SVG must not contain <!DOCTYPE> or <!ENTITY> declarations.');
-    }
-    if (
-        /<\s*script\b/i.test(text) ||
-        /<\s*foreignobject\b/i.test(text) ||
-        /\b(?:javascript|vbscript)\s*:/i.test(text) ||
-        /\bdata\s*:\s*text\/html/i.test(text) ||
-        /(?:[\s"'/])on[a-z]+\s*=/i.test(text)
-    ) {
-        throw createHttpError(400, 'FORBIDDEN_SVG_XSS', 'SVG contains forbidden script, foreignObject, URI scheme, or inline event handler.');
+    // Strip optional leading UTF-8 BOM
+    const src = text.replace(/^\uFEFF/, '');
+    const len = src.length;
+    let i = 0;
+    let rootCount = 0;
+    let seenXmlDecl = false;
+    let seenAnyNodeBeforeXml = false;
+    const stack = [];
+    let inStyleTag = false;
+    let styleBuf = '';
+
+    const isWs = (ch) => ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
+    const isNameStart = (ch) => /[A-Za-z_]/.test(ch);
+    const isNameChar = (ch) => /[A-Za-z0-9_.:-]/.test(ch);
+
+    while (i < len) {
+        if (src[i] !== '<') {
+            const nextLt = src.indexOf('<', i);
+            const end = nextLt === -1 ? len : nextLt;
+            const chunk = src.slice(i, end);
+            if (stack.length === 0) {
+                if (chunk.trim() !== '') {
+                    throw createHttpError(400, 'INVALID_SVG_ROOT', 'SVG contains unexpected text outside root <svg>.');
+                }
+            } else if (inStyleTag) {
+                styleBuf += decodeXmlEntities(chunk);
+            }
+            i = end;
+            continue;
+        }
+
+        // Comment: <!-- ... -->
+        if (src.startsWith('<!--', i)) {
+            const endIdx = src.indexOf('-->', i + 4);
+            if (endIdx === -1) {
+                throw createHttpError(400, 'INVALID_SVG', 'SVG contains unterminated XML comment.');
+            }
+            seenAnyNodeBeforeXml = true;
+            i = endIdx + 3;
+            continue;
+        }
+
+        // CDATA: <![CDATA[ ... ]]>
+        if (src.startsWith('<![CDATA[', i)) {
+            const endIdx = src.indexOf(']]>', i + 9);
+            if (endIdx === -1) {
+                throw createHttpError(400, 'INVALID_SVG', 'SVG contains unterminated CDATA section.');
+            }
+            if (stack.length === 0) {
+                throw createHttpError(400, 'INVALID_SVG_ROOT', 'SVG CDATA section is not allowed outside root <svg>.');
+            }
+            if (inStyleTag) {
+                styleBuf += src.slice(i + 9, endIdx);
+            }
+            i = endIdx + 3;
+            continue;
+        }
+
+        // DTD / Entity / Markup declarations: <!DOCTYPE ...>, <!ENTITY ...>, etc.
+        if (src.startsWith('<!', i)) {
+            throw createHttpError(400, 'FORBIDDEN_SVG_DTD', 'SVG must not contain <!DOCTYPE>, <!ENTITY>, or DTD declarations.');
+        }
+
+        // Processing instruction: <?target ...?>
+        if (src.startsWith('<?', i)) {
+            const endIdx = src.indexOf('?>', i + 2);
+            if (endIdx === -1) {
+                throw createHttpError(400, 'INVALID_SVG', 'SVG contains unterminated processing instruction.');
+            }
+            const piBody = src.slice(i + 2, endIdx);
+            const targetMatch = /^([A-Za-z_][A-Za-z0-9_.:-]*)(?:\s|$)/.exec(piBody);
+            const target = targetMatch ? targetMatch[1].toLowerCase() : '';
+            if (target !== 'xml' || seenXmlDecl || rootCount > 0 || seenAnyNodeBeforeXml) {
+                throw createHttpError(400, 'FORBIDDEN_SVG_PI', `SVG processing instruction "<?${target || '?'}?>" is not allowed.`);
+            }
+            seenXmlDecl = true;
+            i = endIdx + 2;
+            continue;
+        }
+
+        // Closing tag: </tagName>
+        if (src.startsWith('</', i)) {
+            let p = i + 2;
+            while (p < len && isWs(src[p])) p++;
+            const nameStart = p;
+            if (p < len && isNameStart(src[p])) {
+                p++;
+                while (p < len && isNameChar(src[p])) p++;
+            }
+            const closeName = src.slice(nameStart, p);
+            while (p < len && isWs(src[p])) p++;
+            if (!closeName || p >= len || src[p] !== '>') {
+                throw createHttpError(400, 'INVALID_SVG_CLOSE', 'SVG contains malformed closing tag.');
+            }
+            if (stack.length === 0 || stack[stack.length - 1] !== closeName) {
+                throw createHttpError(400, 'INVALID_SVG_CLOSE', `SVG has mismatched closing tag </${closeName}>.`);
+            }
+            stack.pop();
+            const closeLocal = closeName.includes(':')
+                ? closeName.slice(closeName.indexOf(':') + 1).toLowerCase()
+                : closeName.toLowerCase();
+            if (inStyleTag && closeLocal === 'style') {
+                validateSvgCss(styleBuf);
+                inStyleTag = false;
+                styleBuf = '';
+            }
+            i = p + 1;
+            continue;
+        }
+
+        // Opening or self-closing tag: <tagName ...>
+        let p = i + 1;
+        if (p >= len || !isNameStart(src[p])) {
+            throw createHttpError(400, 'INVALID_SVG', 'SVG contains malformed opening tag.');
+        }
+        const tagStart = p;
+        p++;
+        while (p < len && isNameChar(src[p])) p++;
+        const tagName = src.slice(tagStart, p);
+
+        const attrs = [];
+        let selfClosing = false;
+        let closed = false;
+        while (p < len) {
+            while (p < len && isWs(src[p])) p++;
+            if (p >= len) break;
+            if (src[p] === '>') {
+                p++;
+                closed = true;
+                break;
+            }
+            if (src[p] === '/' && src[p + 1] === '>') {
+                selfClosing = true;
+                p += 2;
+                closed = true;
+                break;
+            }
+            if (!isNameStart(src[p])) {
+                throw createHttpError(400, 'INVALID_SVG', `SVG tag <${tagName}> contains invalid attribute syntax.`);
+            }
+            const attrStart = p;
+            p++;
+            while (p < len && isNameChar(src[p])) p++;
+            const attrName = src.slice(attrStart, p);
+            while (p < len && isWs(src[p])) p++;
+            if (p >= len || src[p] !== '=') {
+                throw createHttpError(400, 'INVALID_SVG', `SVG attribute "${attrName}" is missing "=".`);
+            }
+            p++; // skip '='
+            while (p < len && isWs(src[p])) p++;
+            if (p >= len || (src[p] !== '"' && src[p] !== "'")) {
+                throw createHttpError(400, 'INVALID_SVG', `SVG attribute "${attrName}" must be quoted.`);
+            }
+            const quote = src[p++];
+            const valStart = p;
+            while (p < len && src[p] !== quote) p++;
+            if (p >= len) {
+                throw createHttpError(400, 'INVALID_SVG', `SVG attribute "${attrName}" has unterminated quote.`);
+            }
+            const rawValue = src.slice(valStart, p);
+            p++; // skip closing quote
+            attrs.push({ name: attrName, rawValue });
+        }
+
+        if (!closed) {
+            throw createHttpError(400, 'INVALID_SVG', `SVG tag <${tagName}> is not properly closed.`);
+        }
+
+        seenAnyNodeBeforeXml = true;
+        const localTag = tagName.includes(':')
+            ? tagName.slice(tagName.indexOf(':') + 1).toLowerCase()
+            : tagName.toLowerCase();
+
+        if (FORBIDDEN_SVG_TAGS.has(localTag)) {
+            throw createHttpError(400, 'FORBIDDEN_SVG_XSS', `SVG element <${tagName}> is forbidden.`);
+        }
+
+        if (stack.length === 0) {
+            rootCount++;
+            if (rootCount > 1) {
+                throw createHttpError(400, 'INVALID_SVG_ROOT', 'SVG must have exactly one root <svg> element.');
+            }
+            if (localTag !== 'svg') {
+                throw createHttpError(400, 'INVALID_SVG_ROOT', 'SVG must have a root <svg> element.');
+            }
+            const hasXmlns = attrs.some((a) => {
+                if (a.name.toLowerCase() !== 'xmlns') return false;
+                return decodeXmlEntities(a.rawValue).trim().toLowerCase() === 'http://www.w3.org/2000/svg';
+            });
+            if (!hasXmlns) {
+                throw createHttpError(400, 'MISSING_SVG_XMLNS', 'SVG root element must declare xmlns="http://www.w3.org/2000/svg".');
+            }
+        }
+
+        const isSmil = localTag === 'set' || localTag.startsWith('animate');
+        for (const attr of attrs) {
+            const fullLower = attr.name.toLowerCase();
+            const localLower = fullLower.includes(':') ? fullLower.slice(fullLower.indexOf(':') + 1) : fullLower;
+
+            if (/^on[a-z0-9_-]*$/.test(fullLower) || /^on[a-z0-9_-]*$/.test(localLower)) {
+                throw createHttpError(400, 'FORBIDDEN_SVG_XSS', `SVG inline event handler "${attr.name}" is forbidden.`);
+            }
+
+            const decodedVal = decodeXmlEntities(attr.rawValue);
+
+            if (isSmil && localLower === 'attributename') {
+                const targetAttr = decodedVal.trim().toLowerCase();
+                const targetLocal = targetAttr.includes(':')
+                    ? targetAttr.slice(targetAttr.indexOf(':') + 1)
+                    : targetAttr;
+                if (
+                    /^on[a-z0-9_-]*$/.test(targetAttr) ||
+                    /^on[a-z0-9_-]*$/.test(targetLocal) ||
+                    targetLocal === 'href' ||
+                    targetLocal === 'src'
+                ) {
+                    throw createHttpError(
+                        400,
+                        'FORBIDDEN_SVG_XSS',
+                        `SVG SMIL animation targeting "${decodedVal.trim()}" is forbidden.`
+                    );
+                }
+            }
+
+            if (localLower === 'href' || localLower === 'src') {
+                if (!isAllowedSvgUri(decodedVal)) {
+                    throw createHttpError(
+                        400,
+                        'FORBIDDEN_SVG_XSS',
+                        `Disallowed URI in SVG attribute "${attr.name}". Only #fragment or data:image/(png|webp|jpeg|jpg);base64,... is allowed.`
+                    );
+                }
+            } else if (localLower === 'style') {
+                validateSvgCss(decodedVal);
+            } else if (SVG_URL_FUNC_ATTRS.has(localLower) && /url\s*\(/i.test(decodedVal)) {
+                validateSvgCss(decodedVal);
+            }
+        }
+
+        if (!selfClosing) {
+            stack.push(tagName);
+            if (localTag === 'style') {
+                inStyleTag = true;
+                styleBuf = '';
+            }
+        }
+
+        i = p;
     }
 
-    // Strip optional BOM, XML declaration, and leading comments to verify root <svg ...>
-    const trimmed = text
-        .replace(/^\uFEFF/, '')
-        .replace(/^(?:\s*(?:<\?xml[\s\S]*?\?>|<!--[\s\S]*?-->))*\s*/i, '');
-    const openMatch = /^<svg\b([^>]*)>/i.exec(trimmed);
-    if (!openMatch) {
-        throw createHttpError(400, 'INVALID_SVG_ROOT', 'SVG must have a root <svg> element.');
+    if (rootCount !== 1) {
+        throw createHttpError(400, 'INVALID_SVG_ROOT', 'SVG must have exactly one root <svg> element.');
     }
-    const rootAttrs = openMatch[1];
-    if (!/\bxmlns\s*=\s*(?:"http:\/\/www\.w3\.org\/2000\/svg"|'http:\/\/www\.w3\.org\/2000\/svg')/i.test(rootAttrs)) {
-        throw createHttpError(400, 'MISSING_SVG_XMLNS', 'SVG root element must declare xmlns="http://www.w3.org/2000/svg".');
-    }
-    if (!/<\/svg\s*>\s*(?:<!--[\s\S]*?-->\s*)*$/i.test(trimmed)) {
-        throw createHttpError(400, 'INVALID_SVG_CLOSE', 'SVG must end with closing </svg> tag.');
+    if (stack.length !== 0) {
+        throw createHttpError(400, 'INVALID_SVG_CLOSE', `SVG has unclosed tag(s): ${stack.join(', ')}.`);
     }
     return true;
 }
@@ -1280,15 +1744,15 @@ function createPluginStore(pluginDir = DEFAULT_PLUGIN_DIR) {
         const files = listThemeFiles();
         const themes = [];
         for (const f of files) {
+            if (!isValidThemeId(f.id)) continue;
             if (f.size > MAX_THEME_JSON_BYTES) continue;
             try {
                 const parsed = parseJsonc(fs.readFileSync(f.fullPath, 'utf8'));
                 if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
-                const id = typeof parsed.id === 'string' && parsed.id.trim() ? parsed.id.trim() : f.id;
                 themes.push({
-                    id,
+                    id: f.id,
                     fileId: f.id,
-                    label: typeof parsed.label === 'string' && parsed.label.trim() ? parsed.label.trim() : id,
+                    label: typeof parsed.label === 'string' && parsed.label.trim() ? parsed.label.trim() : f.id,
                     mode: String(parsed.mode || 'dark').toLowerCase() === 'light' ? 'light' : 'dark',
                     bytes: f.size,
                     seeds: parsed.seeds || {},
@@ -1321,7 +1785,15 @@ function createPluginStore(pluginDir = DEFAULT_PLUGIN_DIR) {
         if (st.size > MAX_THEME_JSON_BYTES) {
             throw createHttpError(413, 'THEME_TOO_LARGE', `Theme "${id}" exceeds 64 KiB limit.`);
         }
-        const parsed = parseJsonc(fs.readFileSync(filePath, 'utf8'));
+        let parsed;
+        try {
+            parsed = parseJsonc(fs.readFileSync(filePath, 'utf8'));
+        } catch (err) {
+            throw createHttpError(400, 'INVALID_THEME_JSON', `Theme "${id}" contains invalid JSON/JSONC: ${err.message}`);
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw createHttpError(400, 'INVALID_THEME_JSON', `Theme "${id}" must be a JSON object.`);
+        }
         const audit = auditThemeContrast(parsed);
         return {
             ok: true,
@@ -1391,35 +1863,70 @@ function createPluginStore(pluginDir = DEFAULT_PLUGIN_DIR) {
         };
     }
 
-    function pruneUnreferencedAssets() {
+    function extractReferencedAssetNames(parsed) {
+        const names = [];
+        const wps = parsed && parsed.wallpapers;
+        if (!wps || typeof wps !== 'object' || Array.isArray(wps)) return names;
+        for (const surface of WALLPAPER_SURFACES) {
+            const src = wps[surface] && typeof wps[surface].src === 'string' ? wps[surface].src.trim() : '';
+            if (src.startsWith('assets/')) {
+                const name = src.slice('assets/'.length);
+                if (name && !name.includes('/') && !name.includes('\\')) names.push(name);
+            }
+        }
+        return names;
+    }
+
+    function pruneUnreferencedAssets(options = {}) {
         if (!fs.existsSync(assetsDir)) return [];
         assertNoSymlinkPath(assetsDir, rootDir);
+
+        const keepSet = new Set();
+        const rawKeep = options && options.keepAssets ? options.keepAssets : [];
+        for (const item of rawKeep) {
+            if (typeof item !== 'string') continue;
+            const trimmed = item.trim();
+            const normalized = trimmed.startsWith('assets/') ? trimmed.slice('assets/'.length) : trimmed;
+            if (normalized && !normalized.includes('/') && !normalized.includes('\\') && !normalized.includes('..')) {
+                keepSet.add(normalized);
+            }
+        }
+        const ungraceSet = new Set(options && options.ungraceAssets ? options.ungraceAssets : []);
+        const graceMs = options && Number.isFinite(options.graceMs)
+            ? Math.max(0, options.graceMs)
+            : DEFAULT_ORPHAN_GRACE_MS;
 
         const referenced = new Set();
         const themeFiles = listThemeFiles();
         for (const f of themeFiles) {
+            let parsed;
             try {
-                const parsed = parseJsonc(fs.readFileSync(f.fullPath, 'utf8'));
-                const wps = parsed && parsed.wallpapers;
-                if (!wps || typeof wps !== 'object') continue;
-                for (const surface of WALLPAPER_SURFACES) {
-                    const src = wps[surface] && typeof wps[surface].src === 'string' ? wps[surface].src.trim() : '';
-                    if (src.startsWith('assets/')) {
-                        referenced.add(src.slice('assets/'.length));
-                    }
-                }
-            } catch (_) {}
+                parsed = parseJsonc(fs.readFileSync(f.fullPath, 'utf8'));
+            } catch (_) {
+                // Fail-safe: abort GC pass if any theme JSON cannot be read or parsed
+                return [];
+            }
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                return [];
+            }
+            for (const name of extractReferencedAssetNames(parsed)) {
+                referenced.add(name);
+            }
         }
 
+        const now = Date.now();
         const deleted = [];
         const assetEntries = fs.readdirSync(assetsDir, { withFileTypes: true });
         for (const ent of assetEntries) {
             if (ent.name.startsWith('.')) continue;
-            if (referenced.has(ent.name)) continue;
+            if (referenced.has(ent.name) || keepSet.has(ent.name)) continue;
             const full = path.join(assetsDir, ent.name);
             try {
                 const st = fs.lstatSync(full);
                 if (st.isSymbolicLink() || !st.isFile()) continue;
+                if (graceMs > 0 && !ungraceSet.has(ent.name) && now - st.mtimeMs < graceMs) {
+                    continue;
+                }
                 fs.unlinkSync(full);
                 deleted.push(ent.name);
             } catch (_) {}
@@ -1427,7 +1934,7 @@ function createPluginStore(pluginDir = DEFAULT_PLUGIN_DIR) {
         return deleted;
     }
 
-    function deleteTheme(id) {
+    function deleteTheme(id, options = {}) {
         if (!isValidThemeId(id)) {
             throw createHttpError(400, 'INVALID_THEME_ID', `Invalid theme id "${id}".`);
         }
@@ -1436,8 +1943,21 @@ function createPluginStore(pluginDir = DEFAULT_PLUGIN_DIR) {
         if (!fs.existsSync(targetPath)) {
             throw createHttpError(404, 'THEME_NOT_FOUND', `Theme "${id}" not found.`);
         }
+        const st = fs.lstatSync(targetPath);
+        if (!st.isFile()) {
+            throw createHttpError(404, 'THEME_NOT_FOUND', `Theme "${id}" is not a regular file.`);
+        }
+        let deletedThemeAssets = [];
+        try {
+            const parsed = parseJsonc(fs.readFileSync(targetPath, 'utf8'));
+            deletedThemeAssets = extractReferencedAssetNames(parsed);
+        } catch (_) {}
         fs.unlinkSync(targetPath);
-        const prunedAssets = pruneUnreferencedAssets();
+        const prunedAssets = pruneUnreferencedAssets({
+            keepAssets: options && options.keepAssets,
+            graceMs: options && options.graceMs,
+            ungraceAssets: deletedThemeAssets,
+        });
         return {
             ok: true,
             deleted: id,
@@ -1531,6 +2051,7 @@ module.exports = {
     disambiguateLabel,
     isValidThemeId,
     slugifyThemeId,
+    buildPairedThemeIds,
     generateSyntaxPalette,
     auditThemeContrast,
     compileNativeTheme,

@@ -20,8 +20,10 @@ const {
     DEFAULT_PLUGIN_DIR,
     DEFAULT_PLUGIN_NAME,
     NATIVE_ASSET_MIME_MAP,
+    WALLPAPER_SURFACES,
     compileFromBuiltInPreset,
     compileFromAgyThemePack,
+    parseJsonc,
     createPluginStore,
 } = require('./native_theme_compiler');
 
@@ -239,15 +241,37 @@ function runCli(argv = process.argv.slice(2)) {
         if (!fs.existsSync(opts.fromPack)) {
             throw new Error(`Pack file not found: ${opts.fromPack}`);
         }
-        const packObj = JSON.parse(fs.readFileSync(opts.fromPack, 'utf8'));
+        const packObj = parseJsonc(fs.readFileSync(opts.fromPack, 'utf8'));
         const compiled = compileFromAgyThemePack(packObj, {
             builtInThemes,
             mode: opts.mode,
             id: opts.id,
             label: opts.label,
+            wallpapers: opts.includeWallpapers ? undefined : {},
         });
         allWarnings.push(...compiled.warnings);
         for (const theme of compiled.themes) {
+            if (theme.wallpapers && typeof theme.wallpapers === 'object') {
+                const keptWallpapers = {};
+                for (const surface of WALLPAPER_SURFACES) {
+                    const entry = theme.wallpapers[surface];
+                    if (!entry || typeof entry.src !== 'string' || !entry.src.startsWith('assets/')) continue;
+                    const relName = entry.src.slice('assets/'.length);
+                    const assetPath = path.join(store.assetsDir, relName);
+                    if (fs.existsSync(assetPath) && fs.lstatSync(assetPath).isFile()) {
+                        keptWallpapers[surface] = entry;
+                    } else {
+                        allWarnings.push(
+                            `Skipped missing wallpaper.${surface} asset "${entry.src}" (file not found in ${store.assetsDir}).`
+                        );
+                    }
+                }
+                if (Object.keys(keptWallpapers).length > 0) {
+                    theme.wallpapers = keptWallpapers;
+                } else {
+                    delete theme.wallpapers;
+                }
+            }
             const saved = store.saveTheme(theme.id, theme);
             exported.push({
                 id: saved.id,

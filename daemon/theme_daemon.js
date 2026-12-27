@@ -947,7 +947,12 @@ function createMediaServer(mediaDir = MEDIA_DIR, options = {}) {
 
             if (req.method === 'DELETE') {
                 try {
-                    const removed = nativeStore.deleteTheme(themeId);
+                    const keepAssets = params
+                        .getAll('keep')
+                        .flatMap((v) => String(v || '').split(','))
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                    const removed = nativeStore.deleteTheme(themeId, { keepAssets });
                     sendJson(res, 200, removed);
                 } catch (err) {
                     sendStoreError(res, err, 404);
