@@ -51,6 +51,17 @@ const SAFE_FILENAME_RE = /^[a-zA-Z0-9._-]{1,120}$/;
 const SAFE_ASSET_SUBPATH_RE = /^companions\/[a-z0-9_-]{1,40}\/[a-z0-9_-]{1,40}\.(webp|png|gif)$/;
 const SAFE_THEME_ASSET_RE = /^[a-zA-Z0-9._-]{1,120}\.(webp|png|jpg|jpeg|gif|avif|svg)$/;
 const LOOPBACK_127_ORIGIN_RE = /^https?:\/\/(127\.0\.0\.1|\[::1\])(:\d+)?$/i;
+const SVG_STRICT_CSP = "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'";
+const STUDIO_STATE_EXPR = `(() => {
+    const dlg = document.getElementById('agy-custom-theme-modal-dialog');
+    const activeBtn = dlg ? dlg.querySelector('.agy-tab-btn[aria-selected="true"]') : null;
+    const activeTab = activeBtn ? activeBtn.getAttribute('data-tab') : null;
+    return {
+        wasLoaded: Boolean(window.__AGY_STUDIO_LOADED__),
+        wasOpen: Boolean(dlg && dlg.open),
+        activeTab: activeTab || null,
+    };
+})()`;
 
 const ALLOWED_CONFIG_KEYS = new Set([
     'themeName', 'bubbleName', 'inputStyle', 'dimming', 'wpEnabled', 'customWp',
@@ -189,16 +200,26 @@ function applyCorsHeaders(req, res, isOriginAllowed) {
     return false;
 }
 
-function sendJson(res, statusCode, payload) {
+function sendJson(res, statusCode, payload, options = {}) {
     if (res.headersSent) return;
     const body = JSON.stringify(payload);
-    res.writeHead(statusCode, {
+    const headers = {
         'Content-Type': 'application/json; charset=utf-8',
         'Content-Length': Buffer.byteLength(body),
         'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'no-store',
+    };
+    if (options && options.closeConnection) {
+        headers.Connection = 'close';
+    }
+    res.writeHead(statusCode, headers);
+    res.end(body, () => {
+        if (options && options.closeConnection && options.destroyReq) {
+            try {
+                options.destroyReq.destroy();
+            } catch (_) {}
+        }
     });
-    res.end(body);
 }
 
 function hasRawTraversal(rawUrlPath) {
@@ -251,7 +272,7 @@ function parseByteRange(rangeHeader, totalSize) {
 function readRequestBody(req, maxBytes, cb) {
     const declaredLen = parseInt(String(req.headers['content-length'] || ''), 10);
     if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
-        req.resume();
+        req.pause();
         cb({ statusCode: 413, error: 'Payload too large' }, null);
         return;
     }
@@ -383,8 +404,8 @@ function createMediaServer(mediaDir = MEDIA_DIR, options = {}) {
 
             const declaredLen = parseInt(String(req.headers['content-length'] || ''), 10);
             if (Number.isFinite(declaredLen) && declaredLen > maxUploadBytes) {
-                sendJson(res, 413, { ok: false, error: 'Payload too large' });
-                req.resume();
+                req.pause();
+                sendJson(res, 413, { ok: false, error: 'Payload too large' }, { closeConnection: true, destroyReq: req });
                 return;
             }
 
@@ -430,7 +451,13 @@ function createMediaServer(mediaDir = MEDIA_DIR, options = {}) {
                 aborted = true;
                 writeStream.destroy();
                 cleanupTmp();
-                sendJson(res, status, { ok: false, error });
+                const is413 = status === 413;
+                sendJson(
+                    res,
+                    status,
+                    { ok: false, error },
+                    is413 ? { closeConnection: true, destroyReq: req } : undefined
+                );
             };
 
             req.on('data', (chunk) => {
@@ -763,7 +790,7 @@ function createMediaServer(mediaDir = MEDIA_DIR, options = {}) {
                         'X-Content-Type-Options': 'nosniff',
                     };
                     if (ext === '.svg') {
-                        headers['Content-Security-Policy'] = 'sandbox';
+                        headers['Content-Security-Policy'] = SVG_STRICT_CSP;
                     }
                     res.writeHead(200, headers);
                     if (req.method === 'HEAD') {
@@ -820,7 +847,13 @@ function createMediaServer(mediaDir = MEDIA_DIR, options = {}) {
             const capBytes = fileInfo.ext === '.svg' ? MAX_SVG_BYTES : MAX_RASTER_BYTES;
             readRequestBody(req, capBytes, (readErr, buf) => {
                 if (readErr) {
-                    sendJson(res, readErr.statusCode || 400, { ok: false, error: readErr.error });
+                    const is413 = readErr.statusCode === 413;
+                    sendJson(
+                        res,
+                        readErr.statusCode || 400,
+                        { ok: false, error: readErr.error },
+                        is413 ? { closeConnection: true, destroyReq: req } : undefined
+                    );
                     return;
                 }
                 try {
@@ -873,7 +906,7 @@ function createMediaServer(mediaDir = MEDIA_DIR, options = {}) {
                 'X-Content-Type-Options': 'nosniff',
             };
             if (assetInfo.isSvg) {
-                headers['Content-Security-Policy'] = 'sandbox';
+                headers['Content-Security-Policy'] = SVG_STRICT_CSP;
             }
             res.writeHead(200, headers);
             if (req.method === 'HEAD') {
@@ -921,7 +954,13 @@ function createMediaServer(mediaDir = MEDIA_DIR, options = {}) {
             if (req.method === 'PUT') {
                 readRequestBody(req, MAX_NATIVE_THEME_BODY_BYTES, (readErr, buf) => {
                     if (readErr) {
-                        sendJson(res, readErr.statusCode || 400, { ok: false, error: readErr.error });
+                        const is413 = readErr.statusCode === 413;
+                        sendJson(
+                            res,
+                            readErr.statusCode || 400,
+                            { ok: false, error: readErr.error },
+                            is413 ? { closeConnection: true, destroyReq: req } : undefined
+                        );
                         return;
                     }
                     let parsed;
@@ -1364,8 +1403,10 @@ const sessions = new Map();
 const verifiedWorkbenchOrigins = new Set();
 const rejectedTargets = new Map();
 let lastPort = null;
-let reloadTimer = null;
-let studioReloadTimer = null;
+let payloadReloadTimer = null;
+let bootDirty = false;
+let studioDirty = false;
+let isReloadingPayloads = false;
 
 function recomputeVerifiedOrigins() {
     verifiedWorkbenchOrigins.clear();
@@ -1424,6 +1465,28 @@ function createSession(target) {
             }
         } catch (_) {}
     }
+
+    session.getStudioState = async () => {
+        if (!session.verified) return { wasLoaded: false, wasOpen: false, activeTab: null };
+        try {
+            const res = await send('Runtime.evaluate', {
+                expression: STUDIO_STATE_EXPR,
+                returnByValue: true,
+                awaitPromise: false,
+            });
+            const val = res && res.result ? res.result.value : null;
+            if (val && typeof val === 'object') {
+                return {
+                    wasLoaded: Boolean(val.wasLoaded),
+                    wasOpen: Boolean(val.wasOpen),
+                    activeTab: typeof val.activeTab === 'string' && ALLOWED_STUDIO_TABS.has(val.activeTab)
+                        ? val.activeTab
+                        : null,
+                };
+            }
+        } catch (_) {}
+        return { wasLoaded: false, wasOpen: false, activeTab: null };
+    };
 
     session.reinject = async () => {
         if (!session.verified) return;
@@ -1670,6 +1733,77 @@ async function scanPages() {
     }
 }
 
+async function flushPayloadReloadQueue(sessionList, { boot = false, studio = false, onLog = log } = {}) {
+    for (const s of sessionList) {
+        if (!s || !s.verified) continue;
+        try {
+            if (boot) {
+                const st = typeof s.getStudioState === 'function'
+                    ? await s.getStudioState()
+                    : { wasLoaded: false, wasOpen: false, activeTab: null };
+                await s.reinject();
+                if (st && st.wasLoaded) {
+                    const tab = st.activeTab && ALLOWED_STUDIO_TABS.has(st.activeTab) ? st.activeTab : null;
+                    await s.injectStudio({
+                        openAction: st.wasOpen ? 'open' : null,
+                        tab,
+                        onlyIfLoaded: false,
+                    });
+                }
+            } else if (studio) {
+                const st = typeof s.getStudioState === 'function'
+                    ? await s.getStudioState()
+                    : { wasLoaded: true, wasOpen: false, activeTab: null };
+                if (st && st.wasLoaded) {
+                    const tab = st.activeTab && ALLOWED_STUDIO_TABS.has(st.activeTab) ? st.activeTab : null;
+                    await s.injectStudio({
+                        openAction: st.wasOpen ? 'open' : null,
+                        tab,
+                        onlyIfLoaded: false,
+                    });
+                }
+            }
+        } catch (err) {
+            onLog(`Hot-reload error for ${s.id || 'session'}: ${err.message}`);
+        }
+    }
+}
+
+async function drainPayloadReload() {
+    if (isReloadingPayloads) return;
+    isReloadingPayloads = true;
+    try {
+        while (bootDirty || studioDirty) {
+            const runBoot = bootDirty;
+            const runStudio = studioDirty;
+            bootDirty = false;
+            studioDirty = false;
+            if (runBoot && runStudio) {
+                log('Detected dist/theme_payload.js + dist/studio_payload.js update; hot-reloading sequentially.');
+            } else if (runBoot) {
+                log('Detected dist/theme_payload.js update; hot-reloading attached pages.');
+            } else if (runStudio) {
+                log('Detected dist/studio_payload.js update; hot-reloading loaded studio pages.');
+            }
+            await flushPayloadReloadQueue(Array.from(sessions.values()), {
+                boot: runBoot,
+                studio: runStudio,
+                onLog: log,
+            });
+        }
+    } finally {
+        isReloadingPayloads = false;
+    }
+}
+
+function schedulePayloadReload() {
+    if (payloadReloadTimer) clearTimeout(payloadReloadTimer);
+    payloadReloadTimer = setTimeout(() => {
+        payloadReloadTimer = null;
+        drainPayloadReload();
+    }, 280);
+}
+
 function watchPayload() {
     try {
         if (!fs.existsSync(DIST_DIR)) {
@@ -1677,24 +1811,9 @@ function watchPayload() {
         }
         fs.watch(DIST_DIR, (_eventType, filename) => {
             if (filename && filename !== 'theme_payload.js' && filename !== 'studio_payload.js') return;
-            if (!filename || filename === 'theme_payload.js') {
-                clearTimeout(reloadTimer);
-                reloadTimer = setTimeout(() => {
-                    log('Detected dist/theme_payload.js update; hot-reloading attached pages.');
-                    for (const s of sessions.values()) {
-                        if (s.verified) s.reinject();
-                    }
-                }, 250);
-            }
-            if (!filename || filename === 'studio_payload.js') {
-                clearTimeout(studioReloadTimer);
-                studioReloadTimer = setTimeout(() => {
-                    log('Detected dist/studio_payload.js update; hot-reloading loaded studio pages.');
-                    for (const s of sessions.values()) {
-                        if (s.verified) s.injectStudio({ onlyIfLoaded: true });
-                    }
-                }, 320);
-            }
+            if (!filename || filename === 'theme_payload.js') bootDirty = true;
+            if (!filename || filename === 'studio_payload.js') studioDirty = true;
+            schedulePayloadReload();
         });
     } catch (err) {
         log(`fs.watch skipped: ${err.message}`);
@@ -1704,8 +1823,7 @@ function watchPayload() {
 function shutdown(signal) {
     log(`Shutting down on ${signal}.`);
     if (scanTimer) clearTimeout(scanTimer);
-    if (reloadTimer) clearTimeout(reloadTimer);
-    if (studioReloadTimer) clearTimeout(studioReloadTimer);
+    if (payloadReloadTimer) clearTimeout(payloadReloadTimer);
     for (const s of sessions.values()) {
         try {
             s.ws.close();
@@ -1780,6 +1898,8 @@ module.exports = {
     probeLockOwner,
     parseStudioLoadRequest,
     buildStudioInvokeExpr,
+    flushPayloadReloadQueue,
+    SVG_STRICT_CSP,
     ASSETS_DIR,
     THEME_ASSETS_DIR,
     STUDIO_PAYLOAD_PATH,

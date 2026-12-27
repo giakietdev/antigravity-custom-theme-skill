@@ -8,6 +8,7 @@
  *   - Merges all modules into a single self-contained IIFE for DevTools Console pasting.
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -330,6 +331,22 @@ function readModules(engineDir, moduleList, { minify = true, optionalSet = OPTIO
     return { rawBytes, minBytes, bodies, included };
 }
 
+function atomicWriteFileSync(targetPath, content) {
+    const dir = path.dirname(targetPath);
+    fs.mkdirSync(dir, { recursive: true });
+    const tmpName = `.${path.basename(targetPath)}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    const tmpPath = path.join(dir, tmpName);
+    try {
+        fs.writeFileSync(tmpPath, content, 'utf8');
+        fs.renameSync(tmpPath, targetPath);
+    } catch (err) {
+        try {
+            if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        } catch (_) {}
+        throw err;
+    }
+}
+
 export function buildPayload({
     themes,
     engineDir,
@@ -383,8 +400,7 @@ export function buildPayload({
             '',
         ].join('\n');
 
-        fs.mkdirSync(path.dirname(out), { recursive: true });
-        fs.writeFileSync(out, compiled, 'utf8');
+        atomicWriteFileSync(out, compiled);
 
         const elapsedMs = performance.now() - t0;
         const sizeKb = fs.statSync(out).size / 1024;
@@ -420,10 +436,8 @@ export function buildPayload({
         '',
     ].join('\n');
 
-    fs.mkdirSync(path.dirname(out), { recursive: true });
-    fs.writeFileSync(out, bootCompiled, 'utf8');
-    fs.mkdirSync(path.dirname(resolvedStudioOut), { recursive: true });
-    fs.writeFileSync(resolvedStudioOut, studioCompiled, 'utf8');
+    atomicWriteFileSync(out, bootCompiled);
+    atomicWriteFileSync(resolvedStudioOut, studioCompiled);
 
     const elapsedMs = performance.now() - t0;
     const sizeKb = fs.statSync(out).size / 1024;

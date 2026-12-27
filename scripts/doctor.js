@@ -727,6 +727,13 @@ async function checkLayer5DomHealth(pages) {
                 'chưa nhúng __AGY_MEDIA_API__ (khởi động lại daemon v3.0)'
             )
         );
+    } else if (!primary.nativePluginApiReady) {
+        issues.push(
+            msg(
+                '__AGY_MEDIA_API__.nativePluginApi not enabled (restart daemon for v3.0)',
+                'chưa bật __AGY_MEDIA_API__.nativePluginApi (khởi động lại daemon v3.0)'
+            )
+        );
     }
     if (!primary.studioReady) {
         issues.push(

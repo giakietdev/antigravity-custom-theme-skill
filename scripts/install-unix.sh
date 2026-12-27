@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 DAEMON_JS="$REPO_ROOT/daemon/theme_daemon.js"
 PAYLOAD_JS="$REPO_ROOT/dist/theme_payload.js"
+STUDIO_PAYLOAD_JS="$REPO_ROOT/dist/studio_payload.js"
 BUILD_MJS="$REPO_ROOT/scripts/build_payload.mjs"
 BUILD_PY="$REPO_ROOT/scripts/build_payload.py"
 PID_FILE="$REPO_ROOT/daemon.pid"
@@ -31,25 +32,27 @@ find_node() {
 
 ensure_payload() {
     local node_bin="$1"
-    if [ -f "$PAYLOAD_JS" ]; then
-        return 0
-    fi
+    # Always rebuild split bundles so v2.x -> v3.0 upgrades produce fresh theme_payload.js + studio_payload.js
     if [ -f "$BUILD_MJS" ]; then
-        echo "[install-unix] Building dist/theme_payload.js via Node.js (build_payload.mjs)..."
+        echo "[install-unix] Building split payloads (dist/theme_payload.js + dist/studio_payload.js) via Node.js (build_payload.mjs)..."
         "$node_bin" "$BUILD_MJS"
-        return 0
-    fi
-    local py_bin=""
-    if command -v python3 >/dev/null 2>&1; then
-        py_bin="$(command -v python3)"
-    elif command -v python >/dev/null 2>&1; then
-        py_bin="$(command -v python)"
     else
-        echo "[install-unix] Error: dist/theme_payload.js missing and neither build_payload.mjs nor python3/python found." >&2
+        local py_bin=""
+        if command -v python3 >/dev/null 2>&1; then
+            py_bin="$(command -v python3)"
+        elif command -v python >/dev/null 2>&1; then
+            py_bin="$(command -v python)"
+        else
+            echo "[install-unix] Error: cannot build payloads (neither build_payload.mjs nor python3/python found)." >&2
+            exit 1
+        fi
+        echo "[install-unix] Building split payloads (dist/theme_payload.js + dist/studio_payload.js) via Python (build_payload.py)..."
+        "$py_bin" "$BUILD_PY"
+    fi
+    if [ ! -f "$PAYLOAD_JS" ] || [ ! -f "$STUDIO_PAYLOAD_JS" ]; then
+        echo "[install-unix] Error: split payloads missing after build (expected dist/theme_payload.js and dist/studio_payload.js)." >&2
         exit 1
     fi
-    echo "[install-unix] Building dist/theme_payload.js via Python (build_payload.py)..."
-    "$py_bin" "$BUILD_PY"
 }
 
 stop_existing_pid() {

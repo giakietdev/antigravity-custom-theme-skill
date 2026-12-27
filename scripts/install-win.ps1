@@ -8,6 +8,7 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent $ScriptDir
 $DaemonJs = Join-Path $RepoRoot 'daemon\theme_daemon.js'
 $PayloadJs = Join-Path $RepoRoot 'dist\theme_payload.js'
+$StudioPayloadJs = Join-Path $RepoRoot 'dist\studio_payload.js'
 $BuildMjs = Join-Path $RepoRoot 'scripts\build_payload.mjs'
 $BuildPy = Join-Path $RepoRoot 'scripts\build_payload.py'
 $PidFile = Join-Path $RepoRoot 'daemon.pid'
@@ -23,27 +24,30 @@ if ($NodeMajor -lt 22) {
     Write-Error "Node.js >= 22 is required (found v$NodeMajor at $NodeExe)."
 }
 
-if (-not (Test-Path $PayloadJs)) {
-    if (Test-Path $BuildMjs) {
-        Write-Host "[install-win] Building dist/theme_payload.js via Node.js (build_payload.mjs)..."
-        & $NodeExe $BuildMjs
-        if ($LASTEXITCODE -ne 0) {
-            Write-Error "build_payload.mjs failed with exit code $LASTEXITCODE."
-        }
-    } else {
-        $PyCmd = Get-Command python -ErrorAction SilentlyContinue
-        if (-not $PyCmd) {
-            $PyCmd = Get-Command python3 -ErrorAction SilentlyContinue
-        }
-        if (-not $PyCmd) {
-            Write-Error "dist/theme_payload.js is missing and neither build_payload.mjs nor Python was found to build it."
-        }
-        Write-Host "[install-win] Building dist/theme_payload.js via Python (build_payload.py)..."
-        & $PyCmd.Source $BuildPy
-        if ($LASTEXITCODE -ne 0) {
-            Write-Error "build_payload.py failed with exit code $LASTEXITCODE."
-        }
+# Always rebuild split bundles so v2.x -> v3.0 upgrades generate both dist/theme_payload.js and dist/studio_payload.js
+if (Test-Path $BuildMjs) {
+    Write-Host "[install-win] Building split payloads (dist/theme_payload.js + dist/studio_payload.js) via Node.js (build_payload.mjs)..."
+    & $NodeExe $BuildMjs
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "build_payload.mjs failed with exit code $LASTEXITCODE."
     }
+} else {
+    $PyCmd = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $PyCmd) {
+        $PyCmd = Get-Command python3 -ErrorAction SilentlyContinue
+    }
+    if (-not $PyCmd) {
+        Write-Error "Cannot build payloads: neither build_payload.mjs nor Python was found."
+    }
+    Write-Host "[install-win] Building split payloads (dist/theme_payload.js + dist/studio_payload.js) via Python (build_payload.py)..."
+    & $PyCmd.Source $BuildPy
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "build_payload.py failed with exit code $LASTEXITCODE."
+    }
+}
+
+if (-not (Test-Path $PayloadJs) -or -not (Test-Path $StudioPayloadJs)) {
+    Write-Error "Build completed but expected split payloads are missing (need both dist/theme_payload.js and dist/studio_payload.js)."
 }
 
 if (Test-Path $PidFile) {

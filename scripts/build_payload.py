@@ -17,6 +17,7 @@ import json
 import mimetypes
 import os
 import re
+import secrets
 import sys
 import time
 import urllib.parse
@@ -311,6 +312,21 @@ def _read_modules(
     return raw_bytes, min_bytes, bodies, included
 
 
+def _atomic_write_text(target_path: Path, content: str) -> None:
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target_path.parent / f".{target_path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+    try:
+        tmp_path.write_text(content, encoding="utf-8", newline="\n")
+        os.replace(tmp_path, target_path)
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+        raise
+
+
 def build_payload(
     themes_path: Path,
     engine_dir: Path,
@@ -365,8 +381,7 @@ def build_payload(
             ]
         )
 
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(compiled, encoding="utf-8", newline="\n")
+        _atomic_write_text(out_path, compiled)
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         size_kb = out_path.stat().st_size / 1024.0
@@ -404,10 +419,8 @@ def build_payload(
         ]
     )
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(boot_compiled, encoding="utf-8", newline="\n")
-    resolved_studio_out.parent.mkdir(parents=True, exist_ok=True)
-    resolved_studio_out.write_text(studio_compiled, encoding="utf-8", newline="\n")
+    _atomic_write_text(out_path, boot_compiled)
+    _atomic_write_text(resolved_studio_out, studio_compiled)
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     size_kb = out_path.stat().st_size / 1024.0

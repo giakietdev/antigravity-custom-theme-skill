@@ -84,7 +84,7 @@ cls
 if /i "%AGY_LANG%"=="vi" goto :menu_vi
 
 echo ============================================================
-echo   Antigravity Custom Theme v2.0 - Windows Launcher [EN]
+echo   Antigravity Custom Theme v3.0 - Windows Launcher [EN]
 echo ============================================================
 echo.
 echo   [1] Install / Repair Theme ^& Patch Shortcuts
@@ -100,7 +100,7 @@ goto :handle_choice
 
 :menu_vi
 echo ============================================================
-echo   Antigravity Custom Theme v2.0 - Trình Khởi Chạy [VI]
+echo   Antigravity Custom Theme v3.0 - Trình Khởi Chạy [VI]
 echo ============================================================
 echo.
 echo   [1] Cài đặt / Sửa chữa Theme ^& Vá Shortcut
@@ -156,9 +156,9 @@ goto :menu
 :do_build
 echo.
 if /i "%AGY_LANG%"=="vi" (
-    echo [Antigravity Custom Theme] Đang build dist\theme_payload.js bằng Node.js...
+    echo [Antigravity Custom Theme] Đang build dist\theme_payload.js ^& dist\studio_payload.js bằng Node.js...
 ) else (
-    echo [Antigravity Custom Theme] Building dist\theme_payload.js via Node.js...
+    echo [Antigravity Custom Theme] Building dist\theme_payload.js ^& dist\studio_payload.js via Node.js...
 )
 node "%~dp0scripts\build_payload.mjs"
 echo.
