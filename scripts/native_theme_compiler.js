@@ -1099,7 +1099,7 @@ function validateSvgContent(buffer) {
         /<\s*foreignobject\b/i.test(text) ||
         /\b(?:javascript|vbscript)\s*:/i.test(text) ||
         /\bdata\s*:\s*text\/html/i.test(text) ||
-        /\son[a-z]+\s*=/i.test(text)
+        /(?:[\s"'/])on[a-z]+\s*=/i.test(text)
     ) {
         throw createHttpError(400, 'FORBIDDEN_SVG_XSS', 'SVG contains forbidden script, foreignObject, URI scheme, or inline event handler.');
     }

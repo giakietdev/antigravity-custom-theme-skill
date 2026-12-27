@@ -213,6 +213,9 @@ describe('Native /theme Plugin Store — Security, Caps, SVG Guard, Symlinks & O
             '<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg"></svg>',
             '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
             '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>',
+            '<svg xmlns="http://www.w3.org/2000/svg" width="10"onload="alert(1)"></svg>',
+            "<svg xmlns='http://www.w3.org/2000/svg' width='10'onerror='alert(1)'></svg>",
+            '<svg/onload="alert(1)" xmlns="http://www.w3.org/2000/svg"></svg>',
             '<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"></a></svg>',
             '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div>hi</div></foreignObject></svg>',
             '<svg viewBox="0 0 10 10"></svg>', // missing xmlns
