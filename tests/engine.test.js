@@ -12,6 +12,7 @@ function createFakeElement(tagName, id = '', className = '') {
     const styleMap = new Map();
     const attrs = new Map();
     const children = [];
+    const listeners = new Map();
     const el = {
         tagName: String(tagName || 'DIV').toUpperCase(),
         nodeType: 1,
@@ -24,6 +25,7 @@ function createFakeElement(tagName, id = '', className = '') {
         parentElement: null,
         children,
         firstChild: null,
+        _listeners: listeners,
         style: {
             setProperty(k, v) { styleMap.set(k, String(v)); },
             getPropertyValue(k) { return styleMap.get(k) || ''; },
@@ -72,8 +74,22 @@ function createFakeElement(tagName, id = '', className = '') {
             el.parentNode = null;
             el.parentElement = null;
         },
-        addEventListener() {},
-        removeEventListener() {},
+        addEventListener(type, fn) {
+            if (!listeners.has(type)) listeners.set(type, []);
+            listeners.get(type).push(fn);
+        },
+        removeEventListener(type, fn) {
+            const list = listeners.get(type);
+            if (!list) return;
+            const idx = list.indexOf(fn);
+            if (idx >= 0) list.splice(idx, 1);
+        },
+        dispatchEvent(ev) {
+            const type = typeof ev === 'string' ? ev : (ev && ev.type);
+            const list = listeners.get(type) || [];
+            for (const fn of list.slice()) fn(typeof ev === 'string' ? { type } : ev);
+            return true;
+        },
         querySelector(sel) {
             if (sel.startsWith('#')) {
                 const wantId = sel.slice(1);
@@ -1272,6 +1288,239 @@ describe('v3.0 Smart ColorMode Default, Lazy Studio Loading & Pure Zero-Clash Fo
             inputStyle: 'minimal',
         }, { persist: false });
         assert.ok(!styleEl.textContent.includes('.surface-composer { position: relative !important;'));
+    });
+});
+
+describe('v3.0 Phase 2 — Native /theme Visual Editor, 4th Studio Tab, XSS Guard & i18n Parity', () => {
+    function setupStudioEnv(opts = {}) {
+        const env = createSandbox(opts);
+        env.windowObj.HTMLDialogElement = function HTMLDialogElement() {};
+        env.windowObj.HTMLDialogElement.prototype = { closedBy: 'any' };
+        env.ctx.HTMLDialogElement = env.windowObj.HTMLDialogElement;
+        env.loadModule('engine/i18n.js');
+        env.loadModule('engine/palette.js');
+        env.loadModule('engine/host_bridge.js');
+        env.loadModule('engine/fx_ambient.js');
+        env.loadModule('engine/native_editor.js');
+        env.loadModule('engine/studio.js');
+        env.loadModule('engine/core.js');
+        return env;
+    }
+
+    function mountFakeDialog(document) {
+        const dialog = document.createElement('dialog');
+        dialog.id = 'agy-custom-theme-modal-dialog';
+        dialog.open = false;
+        dialog.showModal = () => { dialog.open = true; };
+        dialog.close = () => {
+            dialog.open = false;
+            dialog.dispatchEvent('close');
+        };
+        const tabsEl = document.createElement('div');
+        tabsEl.id = 'agy-studio-tabs';
+        const sceneBar = document.createElement('div');
+        sceneBar.id = 'agy-scene-bar';
+        const modalBody = document.createElement('div');
+        modalBody.id = 'agy-theme-modal-body';
+        dialog.appendChild(tabsEl);
+        dialog.appendChild(sceneBar);
+        dialog.appendChild(modalBody);
+        document.body.appendChild(dialog);
+        return { dialog, tabsEl, sceneBar, modalBody };
+    }
+
+    it('adds 4th Studio tab "native" and defaults to "native" in follow_host vs "appearance" in preset', () => {
+        // Fresh install (follow_host) -> defaults to 'native'
+        const fresh = setupStudioEnv();
+        const { tabsEl } = mountFakeDialog(fresh.document);
+        assert.equal(fresh.AGY.mod.studio.VALID_STUDIO_TABS.has('native'), true);
+        assert.equal(fresh.AGY.mod.studio.VALID_STUDIO_TABS.size, 4);
+        fresh.AGY.mod.studio.open();
+        assert.equal(fresh.AGY.mod.studio.getActiveTab(), 'native');
+        assert.ok(tabsEl.innerHTML.includes('data-tab="native"'));
+
+        // Legacy preset config -> defaults to 'appearance'
+        const legacy = setupStudioEnv({ initialConfig: { themeName: 'WLOP Cosmic', colorMode: 'preset' } });
+        mountFakeDialog(legacy.document);
+        legacy.AGY.mod.studio.open();
+        assert.equal(legacy.AGY.mod.studio.getActiveTab(), 'appearance');
+
+        // Explicit toggle('native') switches to native tab
+        legacy.AGY.mod.studio.toggle('native');
+        assert.equal(legacy.AGY.mod.studio.getActiveTab(), 'native');
+    });
+
+    it('injects #agy-native-preview-vars with zero :root inline styles and rolls back cleanly on close(), Esc/backdrop close event, and destroy()', () => {
+        const env = setupStudioEnv({
+            rootVars: {
+                '--background': '#0b1020',
+                '--foreground': '#f1f5f9',
+                '--primary': '#38bdf8',
+                'color-scheme': 'dark',
+            },
+        });
+        const { AGY, document } = env;
+        const rootInlineBefore = new Map(document.documentElement.style._map);
+
+        // Open dialog via Studio's own ensureDialog() so the native 'close' listener is wired
+        AGY.mod.studio.open('native');
+        const dialog = document.getElementById('agy-custom-theme-modal-dialog');
+        assert.ok(dialog);
+        dialog.open = true;
+
+        // 1) Activate Live App Preview -> mounts <style id="agy-native-preview-vars"> with all 18 --syntax-* and core seeds
+        AGY.mod.nativeEditor.applyLivePreview(AGY.mod.nativeEditor.getDraft(), true);
+        const previewStyle = document.getElementById('agy-native-preview-vars');
+        assert.ok(previewStyle, '<style id="agy-native-preview-vars"> must be mounted');
+        assert.ok(previewStyle.textContent.includes('--background:'));
+        assert.ok(previewStyle.textContent.includes('--syntax-keyword:'));
+        assert.ok(previewStyle.textContent.includes('--syntax-regex:'));
+        assert.deepEqual(document.documentElement.style._map, rootInlineBefore, 'Live preview must NEVER mutate :root inline styles');
+
+        // 2) Close via Esc / backdrop click (fires native dialog 'close' event without calling studio.close())
+        dialog.open = false;
+        dialog.dispatchEvent('close');
+        assert.equal(document.getElementById('agy-native-preview-vars'), null, 'Native dialog close event (Esc/backdrop) must remove #agy-native-preview-vars');
+
+        // 3) Re-enable preview and close via studio.close()
+        dialog.open = true;
+        AGY.mod.nativeEditor.applyLivePreview(AGY.mod.nativeEditor.getDraft(), true);
+        assert.ok(document.getElementById('agy-native-preview-vars'));
+        AGY.mod.studio.close();
+        assert.equal(document.getElementById('agy-native-preview-vars'), null, 'studio.close() must remove #agy-native-preview-vars');
+
+        // 4) Re-enable preview and tear down via studio.destroy()
+        AGY.mod.nativeEditor.applyLivePreview(AGY.mod.nativeEditor.getDraft(), true);
+        assert.ok(document.getElementById('agy-native-preview-vars'));
+        AGY.mod.studio.destroy();
+        assert.equal(document.getElementById('agy-native-preview-vars'), null, 'studio.destroy() must remove #agy-native-preview-vars');
+        assert.deepEqual(document.documentElement.style._map, rootInlineBefore, 'Zero inline style residue on :root after destroy');
+    });
+
+    it('[P0-01] enforces XSS HTML escaping & strict hex CSS injection guard in native_editor.js and graceful standalone fallback', () => {
+        // Standalone mode (!nativePluginApi) must render cleanly without crashing
+        const env = setupStudioEnv({ mediaApi: null });
+        const { AGY } = env;
+        const ne = AGY.mod.nativeEditor;
+
+        // Strict hex validation rejects CSS injection payloads
+        assert.equal(ne.sanitizeHexStrict('#38bdf8'), '#38bdf8');
+        assert.equal(ne.sanitizeHexStrict('#38bdf880'), '#38bdf880');
+        assert.equal(ne.sanitizeHexStrict('#abc'), '#abc');
+        assert.equal(ne.sanitizeHexStrict('#38bdf8; } body { background: url(https://evil.test)'), '');
+        assert.equal(ne.sanitizeHexStrict('rgba(0,0,0,1)'), '');
+        assert.equal(ne.sanitizeHexStrict('javascript:alert(1)'), '');
+        assert.equal(ne.sanitizeHexStrict('" onload="alert(1)'), '');
+
+        // buildPreviewCss drops poisoned non-hex color values completely
+        const poisonedCss = ne.buildPreviewCss({
+            mode: 'dark',
+            seeds: {
+                background: '#0b1020',
+                foreground: '#fff; } body { color: red',
+                primary: 'url(https://evil.test/leak)',
+            },
+            syntax: {
+                keyword: '#c084fc',
+                comment: 'red; background:url(x)',
+            },
+        });
+        assert.ok(poisonedCss.includes('--background: #0b1020;'));
+        assert.ok(poisonedCss.includes('--syntax-keyword: #c084fc;'));
+        assert.ok(!poisonedCss.includes('url('), 'CSS injection url() must never appear in preview CSS');
+        assert.ok(!poisonedCss.includes('body {'), 'CSS breakout must never appear in preview CSS');
+
+        // XSS strings in label/id must be HTML-escaped when rendered in standalone mode
+        const d = ne.getDraft();
+        d.label = '"><img src=x onerror=alert(1)>';
+        d.id = '<script>alert(1)</script>';
+        const c = {
+            text: '#f4f4f5', heading: '#fff', label: '#d4d4d8', muted: '#a1a1aa',
+            divider: 'rgba(255,255,255,0.1)', border: 'rgba(255,255,255,0.15)',
+            btnBg: 'rgba(255,255,255,0.08)', cardBg: '#111', inputBg: '#09090b',
+            dangerBg: '#300', dangerBorder: '#f00', dangerText: '#fca5a5',
+            okText: '#86efac', primary: '#38bdf8', secondary: '#818cf8', accentBorder: '#38bdf8',
+        };
+        const html = ne.render(AGY.getState(), {}, c);
+        assert.ok(html.includes('Standalone'), 'Standalone mode must render Download JSON fallback badge');
+        assert.ok(html.includes('Download Theme JSON'), 'Standalone mode must offer Download Theme JSON button');
+        assert.ok(!html.includes('<img src=x onerror='), 'User label XSS must be HTML-escaped');
+        assert.ok(!html.includes('<script>alert(1)</script>'), 'User id XSS must be HTML-escaped');
+        assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
+    });
+
+    it('supports 17 reserved labels check, Paired Dark+Light generation, and lossless bidirectional .agytheme.json conversion', () => {
+        const env = setupStudioEnv();
+        const { AGY } = env;
+        const ne = AGY.mod.nativeEditor;
+
+        assert.equal(ne.RESERVED_LABELS.length, 17);
+        assert.equal(ne.isReservedLabel('Tokyo Night'), true);
+        assert.equal(ne.isReservedLabel('tokyo night'), true);
+        assert.equal(ne.isReservedLabel('WLOP Cosmic'), false);
+
+        // Import built-in preset & generate paired Dark + Light sharing one label
+        const imported = ne.importBuiltInPreset('WLOP Cosmic');
+        assert.ok(imported);
+        imported.mode = 'pair';
+        const pair = ne.buildPairedThemes(imported);
+        assert.equal(pair.length, 2);
+        assert.equal(pair[0].id, 'wlop-cosmic-dark');
+        assert.equal(pair[1].id, 'wlop-cosmic-light');
+        assert.equal(pair[0].label, pair[1].label);
+        assert.equal(pair[0].mode, 'dark');
+        assert.equal(pair[1].mode, 'light');
+
+        // Bidirectional .agytheme.json round-trip preserves all 18 syntax tokens & extra seeds
+        imported.mode = 'dark';
+        imported.label = 'Cosmic Roundtrip';
+        imported.id = 'cosmic-roundtrip';
+        imported.seeds.homeGlow = '#38bdf855';
+        imported.syntax.keyword = '#d946ef';
+        imported.wallpapers = { home: { src: 'assets/bg_test.webp', opacity: 0.42, rendering: 'pixelated' } };
+
+        const pack = ne.draftToAgyThemePack(imported);
+        assert.equal(pack.version, 3);
+        assert.ok(pack.config && pack.config.customPalette);
+        assert.ok(pack.nativeTheme && pack.nativeTheme.syntax);
+
+        // Direction 1: Native Editor imports v3 pack losslessly
+        const roundtripped = ne.agyThemePackToDraft(pack);
+        assert.equal(roundtripped.id, 'cosmic-roundtrip');
+        assert.equal(roundtripped.label, 'Cosmic Roundtrip');
+        assert.equal(roundtripped.seeds.homeGlow, '#38bdf855');
+        assert.equal(roundtripped.syntax.keyword, '#d946ef');
+        assert.deepEqual({ ...roundtripped.wallpapers.home }, { src: 'assets/bg_test.webp', opacity: 0.42, rendering: 'pixelated' });
+
+        // Direction 2: Studio Companion & Packs importer accepts the exported v3 pack cleanly
+        AGY.mod.studio.applyImportedConfigText(JSON.stringify(pack));
+        assert.equal(AGY.getState().colorMode, 'preset');
+        assert.ok(AGY.getState().customPalette && AGY.getState().customPalette.primary === imported.seeds.primary);
+
+        // Legacy v2 pack -> Native Editor draft
+        const fromV2 = ne.agyThemePackToDraft({
+            version: 2,
+            name: 'Legacy Neon Pack',
+            config: { themeName: 'Tokyo Neon', customPalette: { isLight: false, primary: '#f472b6' } },
+        });
+        assert.equal(fromV2.label, 'Legacy Neon Pack');
+        assert.equal(Object.keys(fromV2.syntax).length, 18);
+    });
+
+    it('i18n.js maintains exact EN/VI key parity with zero missing keys in either language', () => {
+        const env = createSandbox();
+        env.loadModule('engine/i18n.js');
+        const { DICTS } = env.AGY.mod.i18n;
+        const enKeys = Object.keys(DICTS.en).sort();
+        const viKeys = Object.keys(DICTS.vi).sort();
+
+        const missingInVi = enKeys.filter((k) => !Object.prototype.hasOwnProperty.call(DICTS.vi, k));
+        const missingInEn = viKeys.filter((k) => !Object.prototype.hasOwnProperty.call(DICTS.en, k));
+
+        assert.deepEqual(missingInVi, [], `Keys missing in VI dict: ${missingInVi.join(', ')}`);
+        assert.deepEqual(missingInEn, [], `Keys missing in EN dict: ${missingInEn.join(', ')}`);
+        assert.ok(enKeys.includes('studio.tab.native'));
+        assert.ok(enKeys.filter((k) => k.startsWith('native.')).length >= 50);
     });
 });
 
