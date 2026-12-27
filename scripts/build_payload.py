@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """
-Compile themes/themes.json + engine/{i18n,palette,host_bridge,char_builder,fx_ambient,pixel_companions,companion,studio,core}.js
-into a single-IIFE dist/theme_payload.js.
-Inlines local SVG and raster wallpaper assets (compressing >2560px rasters and
->256px avatars to WebP when Pillow is available) so the CDP runtime payload stays self-contained.
+Compile themes/themes.json + engine modules for Antigravity Custom Theme v3.0.
+Default Split-Bundle mode:
+  - BOOT_MODULES (8 modules)   -> dist/theme_payload.js (< 320 KB)
+  - STUDIO_MODULES (on-demand) -> dist/studio_payload.js (< 260 KB)
+Standalone mode (--single-bundle / --inline-assets):
+  - Merges all modules into a single-IIFE dist/theme_payload.js for DevTools Console pasting.
 """
 
 from __future__ import annotations
@@ -27,6 +29,21 @@ DEFAULT_MAX_DIM = 2560
 WEBP_QUALITY = 88
 SAFE_THEME_RASTER_RE = re.compile(r"^[a-zA-Z0-9._-]{1,120}\.(webp|png|jpg|jpeg|gif|avif)$")
 
+BOOT_MODULES = (
+    "i18n.js",
+    "palette.js",
+    "host_bridge.js",
+    "char_builder.js",
+    "fx_ambient.js",
+    "pixel_companions.js",
+    "companion.js",
+    "core.js",
+)
+STUDIO_MODULES = (
+    "native_editor.js",
+    "studio.js",
+)
+OPTIONAL_STUDIO_MODULES = {"native_editor.js"}
 MODULE_ORDER = (
     "i18n.js",
     "palette.js",
@@ -35,6 +52,7 @@ MODULE_ORDER = (
     "fx_ambient.js",
     "pixel_companions.js",
     "companion.js",
+    "native_editor.js",
     "studio.js",
     "core.js",
 )
@@ -267,6 +285,32 @@ def minify_js_safe(src: str) -> str:
     return "\n".join(cleaned)
 
 
+def _read_modules(
+    engine_dir: Path,
+    module_list: tuple[str, ...],
+    minify: bool = True,
+) -> tuple[int, int, list[str], list[str]]:
+    raw_bytes = 0
+    min_bytes = 0
+    bodies: list[str] = []
+    included: list[str] = []
+
+    for mod_file in module_list:
+        mod_path = engine_dir / mod_file
+        if not mod_path.is_file():
+            if mod_file in OPTIONAL_STUDIO_MODULES:
+                continue
+            raise FileNotFoundError(f"Engine module not found: {mod_path}")
+        raw_src = mod_path.read_text(encoding="utf-8")
+        raw_bytes += len(raw_src.encode("utf-8"))
+        processed = minify_js_safe(raw_src) if minify else raw_src.replace("\r\n", "\n")
+        min_bytes += len(processed.encode("utf-8"))
+        bodies.append(processed)
+        included.append(mod_file)
+
+    return raw_bytes, min_bytes, bodies, included
+
+
 def build_payload(
     themes_path: Path,
     engine_dir: Path,
@@ -274,6 +318,8 @@ def build_payload(
     max_dim: int,
     minify: bool = True,
     inline_assets: bool = False,
+    studio_out_path: Path | None = None,
+    single_bundle: bool | None = None,
 ) -> None:
     t0 = time.perf_counter()
     if not themes_path.is_file():
@@ -282,6 +328,9 @@ def build_payload(
         engine_dir = engine_dir.parent
     if not engine_dir.is_dir():
         raise FileNotFoundError(f"engine directory not found: {engine_dir}")
+
+    is_single = bool(inline_assets) if single_bundle is None else bool(single_bundle)
+    resolved_studio_out = studio_out_path if studio_out_path is not None else out_path.parent / "studio_payload.js"
 
     themes_raw = json.loads(themes_path.read_text(encoding="utf-8"))
     if not isinstance(themes_raw, dict) or not themes_raw:
@@ -299,41 +348,73 @@ def build_payload(
                 copied[key] = resolve_asset_value(copied[key], themes_dir, target_dim, inline_assets=inline_assets)
         resolved_themes[name] = copied
 
-    raw_engine_bytes = 0
-    min_engine_bytes = 0
-    module_bodies: list[str] = []
-
-    for mod_file in MODULE_ORDER:
-        mod_path = engine_dir / mod_file
-        if not mod_path.is_file():
-            raise FileNotFoundError(f"Engine module not found: {mod_path}")
-        raw_src = mod_path.read_text(encoding="utf-8")
-        raw_engine_bytes += len(raw_src.encode("utf-8"))
-        processed = minify_js_safe(raw_src) if minify else raw_src.replace("\r\n", "\n")
-        min_engine_bytes += len(processed.encode("utf-8"))
-        module_bodies.append(processed)
-
     themes_json = json.dumps(resolved_themes, ensure_ascii=False, separators=(",", ":"))
-    compiled = "\n".join(
+
+    if is_single:
+        raw_bytes, min_bytes, module_bodies, included = _read_modules(engine_dir, MODULE_ORDER, minify=minify)
+        compiled = "\n".join(
+            [
+                "(() => {",
+                f"const THEMES = {themes_json};",
+                "const AGY = { THEMES, mod: {} };",
+                "Object.defineProperty(window, '__AGY_RUNTIME__', { value: AGY, configurable: true, writable: true });",
+                *module_bodies,
+                "window.__AGY_STUDIO_LOADED__ = true;",
+                "})();",
+                "",
+            ]
+        )
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(compiled, encoding="utf-8", newline="\n")
+
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        size_kb = out_path.stat().st_size / 1024.0
+        print(
+            f"[build_payload.py] Built single-bundle {out_path} ({size_kb:.1f} KB, engine {raw_bytes / 1024.0:.1f}->{min_bytes / 1024.0:.1f} KB, {len(included)} modules) "
+            f"in {elapsed_ms:.0f} ms with {len(resolved_themes)} theme(s): "
+            + ", ".join(resolved_themes.keys())
+        )
+        return
+
+    _, _, boot_bodies, boot_included = _read_modules(engine_dir, BOOT_MODULES, minify=minify)
+    _, _, studio_bodies, studio_included = _read_modules(engine_dir, STUDIO_MODULES, minify=minify)
+
+    boot_compiled = "\n".join(
         [
             "(() => {",
             f"const THEMES = {themes_json};",
             "const AGY = { THEMES, mod: {} };",
-            *module_bodies,
+            "Object.defineProperty(window, '__AGY_RUNTIME__', { value: AGY, configurable: true, writable: true });",
+            "window.__AGY_STUDIO_LOADED__ = false;",
+            *boot_bodies,
+            "})();",
+            "",
+        ]
+    )
+    studio_compiled = "\n".join(
+        [
+            "(() => {",
+            "const AGY = window.__AGY_RUNTIME__;",
+            "if (!AGY || !AGY.mod) return;",
+            *studio_bodies,
+            "window.__AGY_STUDIO_LOADED__ = true;",
             "})();",
             "",
         ]
     )
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(compiled, encoding="utf-8", newline="\n")
+    out_path.write_text(boot_compiled, encoding="utf-8", newline="\n")
+    resolved_studio_out.parent.mkdir(parents=True, exist_ok=True)
+    resolved_studio_out.write_text(studio_compiled, encoding="utf-8", newline="\n")
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     size_kb = out_path.stat().st_size / 1024.0
-    raw_engine_kb = raw_engine_bytes / 1024.0
-    min_engine_kb = min_engine_bytes / 1024.0
+    studio_kb = resolved_studio_out.stat().st_size / 1024.0
     print(
-        f"[build_payload.py] Built {out_path} ({size_kb:.1f} KB, engine {raw_engine_kb:.1f}->{min_engine_kb:.1f} KB, {len(MODULE_ORDER)} modules) "
+        f"[build_payload.py] Built split-bundle {out_path} ({size_kb:.1f} KB, {len(boot_included)} boot modules) + "
+        f"{resolved_studio_out} ({studio_kb:.1f} KB, {len(studio_included)} studio module(s)) "
         f"in {elapsed_ms:.0f} ms with {len(resolved_themes)} theme(s): "
         + ", ".join(resolved_themes.keys())
     )
@@ -342,15 +423,17 @@ def build_payload(
 def main() -> int:
     repo_root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(
-        description="Compile themes.json + engine/{i18n,palette,host_bridge,char_builder,fx_ambient,pixel_companions,companion,studio,core}.js -> dist/theme_payload.js"
+        description="Compile themes.json + engine modules into split-bundle dist/{theme,studio}_payload.js (or --single-bundle)"
     )
     parser.add_argument("--themes", type=Path, default=repo_root / "themes" / "themes.json")
     parser.add_argument("--engine-dir", type=Path, default=repo_root / "engine")
     parser.add_argument("--engine", type=Path, default=None, help="Legacy alias for --engine-dir")
     parser.add_argument("--out", type=Path, default=repo_root / "dist" / "theme_payload.js")
+    parser.add_argument("--studio-out", type=Path, default=None, help="Override studio payload output path")
     parser.add_argument("--max-dim", type=int, default=DEFAULT_MAX_DIM)
     parser.add_argument("--no-minify", action="store_true", help="Keep original comments and indentation")
-    parser.add_argument("--inline-assets", action="store_true", help="Base64-inline local raster theme assets instead of theme-asset:// references")
+    parser.add_argument("--single-bundle", action="store_true", help="Merge all boot + studio modules into a single IIFE file")
+    parser.add_argument("--inline-assets", action="store_true", help="Base64-inline local raster theme assets (implies single-bundle)")
     args = parser.parse_args()
 
     engine_dir = args.engine if args.engine is not None else args.engine_dir
@@ -361,6 +444,8 @@ def main() -> int:
         args.max_dim,
         minify=not args.no_minify,
         inline_assets=args.inline_assets,
+        studio_out_path=args.studio_out,
+        single_bundle=True if (args.single_bundle or args.inline_assets) else False,
     )
     return 0
 
