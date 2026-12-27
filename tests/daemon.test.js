@@ -21,8 +21,11 @@ const {
     canonicalJson,
     resolveLockEndpoint,
     acquireInstanceLock,
+    parseStudioLoadRequest,
+    buildStudioInvokeExpr,
     ALLOWED_CONFIG_KEYS,
     MAX_CONFIG_BYTES,
+    MAX_NATIVE_THEME_BODY_BYTES,
 } = require('../daemon/theme_daemon');
 
 function rawHttpRequest({ port, method = 'GET', rawPath = '/', headers = {}, body = null }) {
@@ -419,5 +422,189 @@ describe('Single-instance OS kernel IPC lock (PID recycling defense)', () => {
             if (lock3) await lock3.release();
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }
+    });
+});
+
+describe('Native /theme Plugin HTTP CRUD & agyLoadStudio allowlist (v3.0)', () => {
+    let tmpRoot;
+    let nativePluginDir;
+    let srv;
+    let port;
+    let token;
+    const allowedOrigin = 'http://127.0.0.1:49688';
+
+    before(async () => {
+        tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-native-http-'));
+        const mediaDir = path.join(tmpRoot, 'media');
+        nativePluginDir = path.join(tmpRoot, 'antigravity-custom-theme-studio');
+        fs.mkdirSync(mediaDir, { recursive: true });
+
+        const started = await startMediaServer(mediaDir, {
+            nativePluginDir,
+            allowedOrigins: new Set([allowedOrigin]),
+        });
+        srv = started.server;
+        port = started.port;
+        token = started.token;
+    });
+
+    after(() => {
+        if (srv) srv.close();
+        if (tmpRoot && fs.existsSync(tmpRoot)) {
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it('enforces auth, CORS (including PUT), traversal guards, and full Native /theme CRUD + orphan GC', async () => {
+        // OPTIONS preflight advertises PUT
+        const preflight = await rawHttpRequest({
+            port,
+            method: 'OPTIONS',
+            rawPath: '/native-themes/demo-theme',
+            headers: { Origin: allowedOrigin },
+        });
+        assert.equal(preflight.statusCode, 204);
+        assert.ok(String(preflight.headers['access-control-allow-methods']).includes('PUT'));
+
+        // Auth & Origin checks
+        const unauth = await rawHttpRequest({ port, rawPath: '/native-themes' });
+        assert.equal(unauth.statusCode, 401);
+        const badOrigin = await rawHttpRequest({
+            port,
+            rawPath: `/native-themes?t=${token}`,
+            headers: { Origin: 'https://evil.example' },
+        });
+        assert.equal(badOrigin.statusCode, 403);
+        const trav = await rawHttpRequest({
+            port,
+            rawPath: `/native-themes/%2e%2e%2fsecret?t=${token}`,
+        });
+        assert.equal(trav.statusCode, 400);
+
+        // Initial GET /native-themes -> 0 themes
+        const list0 = await rawHttpRequest({ port, rawPath: `/native-themes?t=${token}` });
+        assert.equal(list0.statusCode, 200);
+        const list0Json = JSON.parse(list0.body.toString('utf8'));
+        assert.equal(list0Json.count, 0);
+        assert.equal(list0Json.maxThemes, 32);
+
+        // POST /native-themes/assets?name=bg.svg (valid SVG, XSS SVG rejected, GIF rejected)
+        const goodSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>';
+        const upSvg = await rawHttpRequest({
+            port,
+            method: 'POST',
+            rawPath: `/native-themes/assets?t=${token}&name=bg.svg`,
+            body: goodSvg,
+        });
+        assert.equal(upSvg.statusCode, 200);
+        const upSvgJson = JSON.parse(upSvg.body.toString('utf8'));
+        assert.equal(upSvgJson.src, 'assets/bg.svg');
+
+        const badSvg = await rawHttpRequest({
+            port,
+            method: 'POST',
+            rawPath: `/native-themes/assets?t=${token}&name=xss.svg`,
+            body: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+        });
+        assert.equal(badSvg.statusCode, 400);
+
+        const badGif = await rawHttpRequest({
+            port,
+            method: 'POST',
+            rawPath: `/native-themes/assets?t=${token}&name=anim.gif`,
+            body: 'GIF89a',
+        });
+        assert.equal(badGif.statusCode, 415);
+
+        // GET & HEAD /native-themes/assets/bg.svg include CSP: sandbox
+        const getAsset = await rawHttpRequest({
+            port,
+            rawPath: `/native-themes/assets/bg.svg?t=${token}`,
+        });
+        assert.equal(getAsset.statusCode, 200);
+        assert.equal(getAsset.headers['content-security-policy'], 'sandbox');
+        assert.equal(getAsset.headers['content-type'], 'image/svg+xml');
+
+        const headAsset = await rawHttpRequest({
+            port,
+            method: 'HEAD',
+            rawPath: `/native-themes/assets/bg.svg?t=${token}`,
+        });
+        assert.equal(headAsset.statusCode, 200);
+        assert.equal(headAsset.body.length, 0);
+
+        // PUT /native-themes/demo-dark
+        const putRes = await rawHttpRequest({
+            port,
+            method: 'PUT',
+            rawPath: `/native-themes/demo-dark?t=${token}`,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                label: 'Dracula', // reserved label -> disambiguated with warning
+                mode: 'dark',
+                seeds: { background: '#0b1020', primary: '#38bdf8' },
+                wallpapers: { home: { src: 'assets/bg.svg', opacity: 0.85 } },
+            }),
+        });
+        assert.equal(putRes.statusCode, 200);
+        const putJson = JSON.parse(putRes.body.toString('utf8'));
+        assert.equal(putJson.ok, true);
+        assert.equal(putJson.theme.label, 'Dracula (Studio)');
+        assert.equal(Object.keys(putJson.theme.syntax).length, 18);
+        assert.equal(putJson.audit.ok, true);
+
+        // Reject Windows reserved device name & oversized > 256 KiB JSON
+        const badId = await rawHttpRequest({
+            port,
+            method: 'PUT',
+            rawPath: `/native-themes/con?t=${token}`,
+            body: '{}',
+        });
+        assert.equal(badId.statusCode, 400);
+
+        const hugeBody = Buffer.alloc(MAX_NATIVE_THEME_BODY_BYTES + 128, 0x20);
+        const tooBig = await rawHttpRequest({
+            port,
+            method: 'PUT',
+            rawPath: `/native-themes/demo-dark?t=${token}`,
+            body: hugeBody,
+        });
+        assert.equal(tooBig.statusCode, 413);
+
+        // GET /native-themes/demo-dark
+        const getRes = await rawHttpRequest({ port, rawPath: `/native-themes/demo-dark?t=${token}` });
+        assert.equal(getRes.statusCode, 200);
+        const getJson = JSON.parse(getRes.body.toString('utf8'));
+        assert.equal(getJson.theme.id, 'demo-dark');
+        assert.equal(getJson.audit.ok, true);
+
+        // DELETE /native-themes/demo-dark prunes orphaned bg.svg
+        const delRes = await rawHttpRequest({
+            port,
+            method: 'DELETE',
+            rawPath: `/native-themes/demo-dark?t=${token}`,
+        });
+        assert.equal(delRes.statusCode, 200);
+        const delJson = JSON.parse(delRes.body.toString('utf8'));
+        assert.deepEqual(delJson.prunedAssets, ['bg.svg']);
+
+        const missingAsset = await rawHttpRequest({
+            port,
+            rawPath: `/native-themes/assets/bg.svg?t=${token}`,
+        });
+        assert.equal(missingAsset.statusCode, 404);
+    });
+
+    it('strictly allowlists agyLoadStudio action and tab values', () => {
+        assert.deepEqual(parseStudioLoadRequest('{"action":"toggle","tab":"native"}'), { action: 'toggle', tab: 'native' });
+        assert.deepEqual(parseStudioLoadRequest('{"action":"eval(1)","tab":"evil\\");alert(1)//"}'), { action: 'open', tab: null });
+        assert.deepEqual(parseStudioLoadRequest('not json'), { action: 'open', tab: null });
+
+        const safeExpr = buildStudioInvokeExpr('toggle', 'native');
+        assert.ok(safeExpr.includes('r.mod.studio.toggle("native")'));
+
+        const hostileExpr = buildStudioInvokeExpr('alert(1)', 'x");alert(1);//');
+        assert.ok(hostileExpr.includes('r.mod.studio.open()'));
+        assert.ok(!hostileExpr.includes('alert(1)'));
     });
 });

@@ -2,11 +2,11 @@
 'use strict';
 
 /**
- * Antigravity Custom Theme v2.1 — 5-Layer Cross-Platform Health Diagnostic CLI.
+ * Antigravity Custom Theme v3.0 — 5-Layer Cross-Platform Health Diagnostic CLI.
  * Usage: node scripts/doctor.js [--json] [--lang en|vi]
  *
  * Layers checked:
- *   1. Node >= 22 & dist/theme_payload.js
+ *   1. Node >= 22, dist/theme_payload.js + dist/studio_payload.js, & Native /theme plugin dir
  *   2. Antigravity process & --remote-debugging-port shortcut/flag check
  *   3. DevToolsActivePort & CDP /json target reachability
  *   4. Daemon PID liveness & daemon.log error scan
@@ -19,9 +19,11 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const { filterCandidateTargets, WORKBENCH_VERIFY_EXPR } = require('./cdp_targets');
+const { DEFAULT_PLUGIN_DIR, createPluginStore } = require('./native_theme_compiler');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PAYLOAD_PATH = path.join(ROOT_DIR, 'dist', 'theme_payload.js');
+const STUDIO_PAYLOAD_PATH = path.join(ROOT_DIR, 'dist', 'studio_payload.js');
 const PID_FILE = path.join(ROOT_DIR, 'daemon.pid');
 const LOG_FILE = path.join(ROOT_DIR, 'daemon.log');
 const CONFIG_FILE = path.join(ROOT_DIR, 'theme_config.json');
@@ -198,10 +200,52 @@ function checkLayer1NodePayload() {
         };
     }
 
+    if (!fs.existsSync(STUDIO_PAYLOAD_PATH)) {
+        return {
+            layer,
+            status: 'FAIL',
+            detail: msg(
+                `dist/theme_payload.js (${(stat.size / 1024).toFixed(1)} KB) OK, but dist/studio_payload.js is missing.`,
+                `dist/theme_payload.js (${(stat.size / 1024).toFixed(1)} KB) OK, nhưng thiếu tệp dist/studio_payload.js.`
+            ),
+            fix: msg(
+                'Run: node scripts/build_payload.mjs',
+                'Chạy lệnh: node scripts/build_payload.mjs'
+            ),
+        };
+    }
+
+    const studioStat = fs.statSync(STUDIO_PAYLOAD_PATH);
+    if (studioStat.size < 200) {
+        return {
+            layer,
+            status: 'FAIL',
+            detail: msg(
+                `dist/studio_payload.js looks truncated (${studioStat.size} bytes).`,
+                `dist/studio_payload.js có vẻ bị lỗi/thiếu dữ liệu (${studioStat.size} bytes).`
+            ),
+            fix: msg(
+                'Rebuild payload: node scripts/build_payload.mjs',
+                'Build lại payload: node scripts/build_payload.mjs'
+            ),
+        };
+    }
+
+    let pluginSummary = msg('Native /theme plugin: not initialized (optional)', 'Plugin Native /theme: chưa khởi tạo (tùy chọn)');
+    try {
+        if (fs.existsSync(DEFAULT_PLUGIN_DIR)) {
+            const listing = createPluginStore(DEFAULT_PLUGIN_DIR).listThemes();
+            pluginSummary = msg(
+                `Native /theme plugin: ${listing.count}/${listing.maxThemes} theme(s)`,
+                `Plugin Native /theme: ${listing.count}/${listing.maxThemes} theme`
+            );
+        }
+    } catch (_) {}
+
     return {
         layer,
         status: 'PASS',
-        detail: `Node v${process.versions.node} + dist/theme_payload.js (${(stat.size / 1024).toFixed(1)} KB).`,
+        detail: `Node v${process.versions.node} + boot ${(stat.size / 1024).toFixed(1)} KB + studio ${(studioStat.size / 1024).toFixed(1)} KB (${pluginSummary}).`,
         fix: '',
     };
 }
@@ -579,7 +623,14 @@ const DOM_HEALTH_EXPR = `(() => {
         sidebarTriggerFound: Boolean(triggerBtn),
         hasLiveBlurRule,
         mediaApiReady: Boolean(window.__AGY_MEDIA_API__ && window.__AGY_MEDIA_API__.baseUrl),
-        studioReady: typeof window.__ANTIGRAVITY_OPEN_THEME_MODAL__ === 'function',
+        nativePluginApiReady: Boolean(window.__AGY_MEDIA_API__ && window.__AGY_MEDIA_API__.nativePluginApi === true),
+        studioLazySplit: typeof window.agyLoadStudio === 'function',
+        studioReady: typeof window.__ANTIGRAVITY_OPEN_THEME_MODAL__ === 'function' && (
+            Boolean(window.__AGY_STUDIO_LOADED__) ||
+            Boolean(window.__AGY_RUNTIME__ && window.__AGY_RUNTIME__.mod && window.__AGY_RUNTIME__.mod.studio) ||
+            typeof window.agyLoadStudio === 'function' ||
+            !window.__AGY_RUNTIME__
+        ),
         fxActive: Boolean(fxCanvas || fxAurora),
         companionActive: Boolean(compRoot),
     };
@@ -672,12 +723,19 @@ async function checkLayer5DomHealth(pages) {
     if (!primary.mediaApiReady) {
         issues.push(
             msg(
-                '__AGY_MEDIA_API__ not injected (restart daemon for v2)',
-                'chưa nhúng __AGY_MEDIA_API__ (khởi động lại daemon v2)'
+                '__AGY_MEDIA_API__ not injected (restart daemon for v3.0)',
+                'chưa nhúng __AGY_MEDIA_API__ (khởi động lại daemon v3.0)'
             )
         );
     }
-    if (!primary.studioReady) issues.push(msg('Studio modal opener missing', 'thiếu hàm mở Studio'));
+    if (!primary.studioReady) {
+        issues.push(
+            msg(
+                'Studio lazy loader (agyLoadStudio) not bound (restart daemon for v3.0)',
+                'chưa đăng ký agyLoadStudio cho Split-Bundle (khởi động lại daemon v3.0)'
+            )
+        );
+    }
 
     if (issues.length > 0) {
         return {
@@ -688,8 +746,8 @@ async function checkLayer5DomHealth(pages) {
                 `Theme "${primary.activeTheme || 'default'}" đang bật, không live blur, nhưng: ${issues.join('; ')}.`
             ),
             fix: msg(
-                'Restart daemon & rebuild payload (node scripts/build_payload.mjs) so v2 runtime reloads.',
-                'Khởi động lại daemon và build lại payload (node scripts/build_payload.mjs) để nạp runtime v2.'
+                'Restart daemon & rebuild payload (node scripts/build_payload.mjs) so v3.0 runtime & agyLoadStudio reload.',
+                'Khởi động lại daemon và build lại payload (node scripts/build_payload.mjs) để nạp runtime v3.0 & agyLoadStudio.'
             ),
         };
     }
@@ -714,8 +772,8 @@ function printTable(results) {
     console.log('');
     console.log(
         msg(
-            'Antigravity Custom Theme v2.1 — Doctor Health Check',
-            'Antigravity Custom Theme v2.1 — Kiểm Tra Sức Khỏe (Doctor)'
+            'Antigravity Custom Theme v3.0 — Doctor Health Check',
+            'Antigravity Custom Theme v3.0 — Kiểm Tra Sức Khỏe (Doctor)'
         )
     );
     console.log('='.repeat(78));

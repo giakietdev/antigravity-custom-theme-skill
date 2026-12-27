@@ -33,25 +33,61 @@ describe('Payload Builder (scripts/build_payload.mjs)', () => {
         assert.ok(minified.includes('${url} // inside template'));
     });
 
-    it('de-inlines local raster theme assets by default, stays under 400 KB, and passes node --check', () => {
+    it('builds split-bundle by default (boot < 320 KB, studio < 260 KB), de-inlines assets, and passes node --check on both', () => {
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-build-test-'));
         try {
             const outPath = path.join(tmpDir, 'theme_payload.js');
+            const studioOutPath = path.join(tmpDir, 'studio_payload.js');
+            const res = buildPayload({
+                themes: THEMES_PATH,
+                engineDir: ENGINE_DIR,
+                out: outPath,
+                studioOut: studioOutPath,
+                minify: true,
+                inlineAssets: false,
+            });
+            const bootCode = fs.readFileSync(outPath, 'utf8');
+            const studioCode = fs.readFileSync(studioOutPath, 'utf8');
+
+            assert.equal(res.singleBundle, false);
+            assert.ok(bootCode.includes('theme-asset://wlop_cosmic_2k.webp'));
+            assert.ok(!bootCode.includes('data:image/webp;base64,'));
+            assert.ok(bootCode.includes('__AGY_RUNTIME__'), 'Boot payload must expose window.__AGY_RUNTIME__');
+            assert.ok(bootCode.includes('AGY.mod.hostBridge'), 'Boot payload must include host_bridge.js');
+            assert.ok(bootCode.includes('AGY.mod.pixelCompanions'), 'Boot payload must include pixel_companions.js');
+            assert.ok(bootCode.includes('AGY.COMPANION_PACKS'), 'Boot payload must define AGY.COMPANION_PACKS SSOT');
+            assert.ok(!bootCode.includes('AGY.mod.studio='), 'Boot payload must NOT bundle studio.js in split mode');
+            assert.ok(studioCode.includes('window.__AGY_RUNTIME__'), 'Studio payload must bind window.__AGY_RUNTIME__');
+            assert.ok(studioCode.includes('window.__AGY_STUDIO_LOADED__'), 'Studio payload must mark __AGY_STUDIO_LOADED__');
+            assert.ok(studioCode.includes('AGY.mod.studio'), 'Studio payload must register AGY.mod.studio');
+            assert.ok(res.sizeKb < 320, `Expected boot payload < 320 KB, got ${res.sizeKb.toFixed(1)} KB`);
+            assert.ok(res.studioSizeKb < 260, `Expected studio payload < 260 KB, got ${res.studioSizeKb.toFixed(1)} KB`);
+
+            execFileSync(process.execPath, ['--check', outPath], { stdio: 'pipe' });
+            execFileSync(process.execPath, ['--check', studioOutPath], { stdio: 'pipe' });
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it('supports --single-bundle mode by merging boot + studio into 1 file passing node --check', () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-build-single-'));
+        try {
+            const outPath = path.join(tmpDir, 'theme_payload_single.js');
             const res = buildPayload({
                 themes: THEMES_PATH,
                 engineDir: ENGINE_DIR,
                 out: outPath,
                 minify: true,
-                inlineAssets: false,
+                singleBundle: true,
             });
             const code = fs.readFileSync(outPath, 'utf8');
-            assert.ok(code.includes('theme-asset://wlop_cosmic_2k.webp'));
-            assert.ok(!code.includes('data:image/webp;base64,'));
-            assert.ok(code.includes('AGY.mod.hostBridge'), '9-module build must include host_bridge.js');
-            assert.ok(code.includes('AGY.mod.pixelCompanions'), '9-module build must include pixel_companions.js');
-            assert.ok(code.includes('AGY.COMPANION_PACKS'), '9-module build must define AGY.COMPANION_PACKS SSOT');
-            assert.ok(res.sizeKb < 400, `Expected payload < 400 KB, got ${res.sizeKb.toFixed(1)} KB`);
-
+            assert.equal(res.singleBundle, true);
+            assert.equal(res.studioOut, null);
+            assert.ok(code.includes('AGY.mod.hostBridge'));
+            assert.ok(code.includes('AGY.mod.studio'));
+            assert.ok(code.includes('window.__AGY_STUDIO_LOADED__ = true'));
+            assert.equal(fs.existsSync(path.join(tmpDir, 'studio_payload.js')), false);
             execFileSync(process.execPath, ['--check', outPath], { stdio: 'pipe' });
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });

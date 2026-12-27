@@ -2,10 +2,10 @@
 'use strict';
 
 /**
- * Non-destructive live CDP verifier for Antigravity Custom Theme v2.0.
+ * Non-destructive live CDP verifier for Antigravity Custom Theme v3.0.
  * Inspects injected DOM layers, Zero-Live-Blur compliance, composer pill contrast,
- * split-browser hole cutout state, resilient sidebar trigger, Studio dialog readiness,
- * Loopback Media API injection, and Ambient FX / Agent Companion telemetry.
+ * split-browser hole cutout state, resilient sidebar trigger, lazy Studio dialog readiness,
+ * Loopback Media & Native /theme Plugin API injection, and Ambient FX / Companion telemetry.
  */
 
 const fs = require('fs');
@@ -169,6 +169,15 @@ const INSPECT_EXPR = `(() => {
         document.getElementById('agy-custom-theme-modal-dialog') ||
         typeof window.__ANTIGRAVITY_GET_THEME_STATE__ === 'function'
     );
+    const studioLoaded = Boolean(
+        window.__AGY_STUDIO_LOADED__ ||
+        (window.__AGY_RUNTIME__ && window.__AGY_RUNTIME__.mod && window.__AGY_RUNTIME__.mod.studio)
+    );
+    const studioLazySplit = typeof window.agyLoadStudio === 'function';
+    const nativePluginApiReady = Boolean(window.__AGY_MEDIA_API__ && window.__AGY_MEDIA_API__.nativePluginApi === true);
+    const studioDialogReady = typeof window.__ANTIGRAVITY_OPEN_THEME_MODAL__ === 'function' && (
+        studioLoaded || studioLazySplit || !window.__AGY_RUNTIME__
+    );
     return {
         url: location.href,
         viewport: { width: window.innerWidth, height: window.innerHeight },
@@ -194,8 +203,11 @@ const INSPECT_EXPR = `(() => {
         settingsAnchorPresent: Boolean(document.querySelector('[data-testid="settings-button"]')),
         settingsTriggerPresent: Boolean(document.getElementById('agy-custom-theme-sidebar-btn')),
         composerPresent: Boolean(document.querySelector('.surface-composer')),
-        studioDialogReady: typeof window.__ANTIGRAVITY_OPEN_THEME_MODAL__ === 'function',
+        studioDialogReady,
+        studioLoaded,
+        studioLazySplit,
         mediaApiReady: Boolean(window.__AGY_MEDIA_API__ && window.__AGY_MEDIA_API__.baseUrl),
+        nativePluginApiReady,
         ambientFxMode,
         companionEnabled,
         companionState,

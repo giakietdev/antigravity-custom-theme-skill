@@ -349,6 +349,7 @@ describe('Engine core.js & fx_ambient.js contracts', () => {
 
     it('sets --agy-wp-image on .agy-shell and never embeds base64 wallpaper in <style>', () => {
         const { document, shell, windowObj, loadModule } = createSandbox({
+            initialConfig: { themeName: 'WLOP Cosmic' },
             mediaApi: { baseUrl: 'http://127.0.0.1:50000', token: 'tok123' },
         });
         loadModule('engine/fx_ambient.js');
@@ -365,7 +366,9 @@ describe('Engine core.js & fx_ambient.js contracts', () => {
     });
 
     it('wpEnabled: false preserves Split-Browser hole cutout and avoids hardcoded #111113', () => {
-        const { document, windowObj, loadModule } = createSandbox();
+        const { document, windowObj, loadModule } = createSandbox({
+            initialConfig: { themeName: 'WLOP Cosmic' },
+        });
         loadModule('engine/fx_ambient.js');
         loadModule('engine/core.js');
 
@@ -409,7 +412,9 @@ describe('Engine core.js & fx_ambient.js contracts', () => {
     });
 
     it('keeps .agy-composer-footer buttons lightweight and excludes voice-start-button CTA', () => {
-        const { document, windowObj, loadModule } = createSandbox();
+        const { document, windowObj, loadModule } = createSandbox({
+            initialConfig: { themeName: 'WLOP Cosmic' },
+        });
         loadModule('engine/fx_ambient.js');
         loadModule('engine/core.js');
 
@@ -939,7 +944,9 @@ describe('Audit Cấp 1 Red-Team Regression Suite (P0-01, P1-01..P1-07, P2-01..P
 
 describe('v2.1.2 Zero-Recalc Overlay Regression Suite', () => {
     it('mounts isolated leaf #agy-glass-layer & #agy-hole-layer appended to .agy-shell with zero inherited CSS vars on .agy-shell', () => {
-        const { document, shell, windowObj, observers, loadModule } = createSandbox();
+        const { document, shell, windowObj, observers, loadModule } = createSandbox({
+            initialConfig: { themeName: 'WLOP Cosmic' },
+        });
 
         // Pre-populate realistic shell structure so :first-of-type, sidebar, titlebar, side panel & browser hole can be tested
         const firstChild = document.createElement('div');
@@ -1134,6 +1141,137 @@ describe('v2.1.2 Zero-Recalc Overlay Regression Suite', () => {
         ]);
         assert.equal(extraClosestCalls, 1, 'Once relevantChildChange is true, subsequent childList mutations must not call closest()');
         assert.ok(windowObj.__AGY_TICK_TIMER__, 'Relevant non-ignored DOM mutation should schedule tick()');
+    });
+});
+
+describe('v3.0 Smart ColorMode Default, Lazy Studio Loading & Pure Zero-Clash Follow Host', () => {
+    it('defaults fresh install to follow_host while preserving legacy v2.x preset mode', () => {
+        // 1. Fresh install: empty __AGY_INITIAL_CONFIG__ & empty localStorage -> follow_host
+        const fresh = createSandbox();
+        fresh.loadModule('engine/palette.js');
+        fresh.loadModule('engine/host_bridge.js');
+        fresh.loadModule('engine/fx_ambient.js');
+        fresh.loadModule('engine/core.js');
+        assert.equal(fresh.AGY.getState().colorMode, 'follow_host');
+
+        // 2. Legacy v2.x config with themeName in __AGY_INITIAL_CONFIG__ -> preset
+        const legacyInit = createSandbox({ initialConfig: { themeName: 'Tokyo Neon' } });
+        legacyInit.loadModule('engine/palette.js');
+        legacyInit.loadModule('engine/host_bridge.js');
+        legacyInit.loadModule('engine/fx_ambient.js');
+        legacyInit.loadModule('engine/core.js');
+        assert.equal(legacyInit.AGY.getState().colorMode, 'preset');
+
+        // 3. Legacy v2.x localStorage agy_theme_v3 -> preset
+        const legacyLs = createSandbox();
+        legacyLs.localStorage.setItem('agy_theme_v3', 'WLOP Cosmic');
+        legacyLs.loadModule('engine/palette.js');
+        legacyLs.loadModule('engine/host_bridge.js');
+        legacyLs.loadModule('engine/fx_ambient.js');
+        legacyLs.loadModule('engine/core.js');
+        assert.equal(legacyLs.AGY.getState().colorMode, 'preset');
+    });
+
+    it('lazy-loads Studio via agyLoadStudio with 1.5s inflight lock and cleans up runtime on removeCustomTheme()', () => {
+        const { AGY, document, windowObj, loadModule } = createSandbox();
+        const studioCalls = [];
+        windowObj.agyLoadStudio = (payload) => studioCalls.push(JSON.parse(payload));
+        windowObj.__AGY_RUNTIME__ = AGY;
+        windowObj.__AGY_STUDIO_LOADED__ = false;
+
+        loadModule('engine/fx_ambient.js');
+        loadModule('engine/core.js');
+
+        // First toggle triggers agyLoadStudio; immediate second call is blocked by 1.5s inflight lock
+        AGY.toggleStudio('native');
+        AGY.toggleStudio('native');
+        assert.equal(studioCalls.length, 1);
+        assert.deepEqual(studioCalls[0], { action: 'toggle', tab: 'native' });
+
+        // Once studio module is loaded, openStudio/toggleStudio call it directly without hitting agyLoadStudio
+        const directCalls = [];
+        AGY.mod.studio = {
+            open: (tab) => directCalls.push(['open', tab]),
+            toggle: (tab) => directCalls.push(['toggle', tab]),
+            destroy: () => {},
+        };
+        windowObj.__AGY_STUDIO_LOADED__ = true;
+        AGY.openStudio('fx');
+        AGY.toggleStudio('companion');
+        assert.equal(studioCalls.length, 1);
+        assert.deepEqual(directCalls, [['open', 'fx'], ['toggle', 'companion']]);
+
+        // removeCustomTheme cleans #agy-native-preview-vars, resets __AGY_STUDIO_LOADED__, deletes __AGY_RUNTIME__
+        const previewStyle = document.createElement('style');
+        previewStyle.id = 'agy-native-preview-vars';
+        document.head.appendChild(previewStyle);
+        windowObj.__ANTIGRAVITY_REMOVE_CUSTOM_THEME__();
+        assert.equal(document.getElementById('agy-native-preview-vars'), null);
+        assert.equal(windowObj.__AGY_STUDIO_LOADED__, false);
+        assert.equal('__AGY_RUNTIME__' in windowObj, false);
+    });
+
+    it('Pure Zero-Clash Follow Host emits zero :has([data-browser-hole]), supports opt-in Composer Ornament without overriding --card, and reads 18 host --syntax-* vars', () => {
+        const syntaxRootVars = {
+            '--background': '#0b1020',
+            '--foreground': '#f1f5f9',
+            '--primary': '#38bdf8',
+            '--syntax-comment': '#64748b',
+            '--syntax-punctuation': '#94a3b8',
+            '--syntax-property': '#7dd3fc',
+            '--syntax-deleted': '#f87171',
+            '--syntax-inserted': '#4ade80',
+            '--syntax-tag': '#fb7185',
+            '--syntax-constant': '#fbbf24',
+            '--syntax-number': '#f59e0b',
+            '--syntax-string': '#34d399',
+            '--syntax-attr-name': '#a78bfa',
+            '--syntax-builtin': '#e879f9',
+            '--syntax-operator': '#22d3ee',
+            '--syntax-variable': '#e2e8f0',
+            '--syntax-attr-value': '#2dd4bf',
+            '--syntax-keyword': '#c084fc',
+            '--syntax-function': '#60a5fa',
+            '--syntax-class-name': '#facc15',
+            '--syntax-regex': '#fb923c',
+            'color-scheme': 'dark',
+        };
+        const { AGY, document, windowObj, loadModule } = createSandbox({ rootVars: syntaxRootVars });
+        loadModule('engine/palette.js');
+        loadModule('engine/host_bridge.js');
+        loadModule('engine/fx_ambient.js');
+        loadModule('engine/core.js');
+
+        // 1. Read all 18 --syntax-* variables from live host
+        const hostSyntax = AGY.mod.hostBridge.readHostSyntaxTokens();
+        assert.equal(Object.keys(hostSyntax).length, 18);
+        assert.equal(hostSyntax.comment, '#64748b');
+        assert.equal(hostSyntax.keyword, '#c084fc');
+        assert.equal(hostSyntax.className, '#facc15');
+        assert.equal(hostSyntax.attrName, '#a78bfa');
+        assert.equal(hostSyntax.attrValue, '#2dd4bf');
+
+        // 2. Follow Host + Aurora + Composer Ornament ('double_gold') has ZERO :has([data-browser-hole]) and never overrides .surface-composer-card background
+        windowObj.__ANTIGRAVITY_APPLY_CUSTOM_THEME__({
+            colorMode: 'follow_host',
+            ambientFx: 'aurora',
+            inputStyle: 'double_gold',
+        }, { persist: false });
+        const styleEl = document.getElementById('antigravity-custom-theme-active');
+        const css = styleEl.textContent;
+        assert.ok(!css.includes(':has([data-browser-hole]'), 'Follow Host must contain ZERO :has([data-browser-hole]) selectors');
+        assert.ok(css.includes('data-agy-sheet-hole="1"'), 'Follow Host veil must use JS-synced data-agy-sheet-hole');
+        assert.ok(css.includes('data-agy-main-hole="1"'), 'Follow Host veil must use JS-synced data-agy-main-hole');
+        assert.ok(css.includes('.surface-composer { position: relative !important;'), 'Opt-in Composer Ornament border should render in Follow Host');
+        assert.ok(!css.includes('.surface-composer-card { background:'), 'Follow Host must NEVER override native --card background on .surface-composer-card');
+
+        // 3. Minimal inputStyle emits no Composer Ornament box-shadow
+        windowObj.__ANTIGRAVITY_APPLY_CUSTOM_THEME__({
+            colorMode: 'follow_host',
+            ambientFx: 'off',
+            inputStyle: 'minimal',
+        }, { persist: false });
+        assert.ok(!styleEl.textContent.includes('.surface-composer { position: relative !important;'));
     });
 });
 

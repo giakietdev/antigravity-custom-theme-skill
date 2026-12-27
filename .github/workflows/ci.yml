@@ -27,8 +27,10 @@ jobs:
       - name: Build payload (zero-dependency)
         run: node scripts/build_payload.mjs
 
-      - name: Syntax-check compiled payload
-        run: node --check dist/theme_payload.js
+      - name: Syntax-check compiled payloads
+        run: |
+          node --check dist/theme_payload.js
+          node --check dist/studio_payload.js
 
       - name: Run zero-dependency node:test suite
-        run: node --test tests/daemon.test.js tests/build_payload.test.mjs tests/engine.test.js
+        run: node --test tests/native_theme.test.js tests/daemon.test.js tests/build_payload.test.mjs tests/engine.test.js
