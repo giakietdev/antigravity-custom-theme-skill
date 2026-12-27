@@ -1,23 +1,43 @@
 <div align="center">
 
-# Antigravity Custom Theme Skill v2.1
+# Antigravity Custom Theme Studio v3.0
 
-**Zero-dependency 60fps hybrid theme engine (`Follow Host` + `Follow Model`), opt-in Motion FX, `32×32` Pixel-Art & Anime Chibi companions for Antigravity.**
+**Dual-Track Native `/theme` Visual Studio & 60fps Zero-Clash Supercharger for Antigravity — Zero Dependencies (Node.js ≥ 22).**
 
 [![GitHub Stars](https://img.shields.io/github/stars/giakietdev/antigravity-custom-theme-skill?style=for-the-badge&logo=github&color=fbbf24)](https://github.com/giakietdev/antigravity-custom-theme-skill/stargazers)
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A522_(Zero_Deps)-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)](#quick-start)
 [![Platform](https://img.shields.io/badge/OS-Win_%7C_macOS_%7C_Linux-6366f1?style=for-the-badge)](#quick-start)
 
-[**Showcase**](#preset-showcase) · [**Architecture**](#architecture) · [**Highlights**](#key-highlights) · [**Quick Start**](#quick-start) · [**Doctor & Skill**](#doctor-cli--agent-skill) · [**Full Docs**](./docs/FEATURES.md)
+[**Dual-Track**](#dual-track-architecture) · [**Presets**](#preset-showcase) · [**Quick Start**](#quick-start) · [**Commands**](#command-reference) · [**Full Docs**](./docs/FEATURES.md)
 
 </div>
 
 ---
 
+## Dual-Track Architecture
+
+Pick **Track A** for zero-daemon, update-proof Native `/theme` plugins, or add **Track B** for the live in-app Visual Studio (`Ctrl+Alt+T`) and opt-in runtime effects:
+
+| Track | Requirements | What You Get |
+| :--- | :--- | :--- |
+| **Track A — No-CDP Native `/theme` CLI** | Node.js ≥ 22 only *(no CDP, no daemon)* | Export presets, `.agytheme.json` packs, or paired Dark+Light themes into Antigravity's native `/theme` plugin store with automatic **WCAG AA contrast** and **18 Prism `syntax` tokens** — 100% immune to auto-updates. |
+| **Track B — CDP Visual Studio & Supercharger** | Node.js ≥ 22 + `--remote-debugging-port=0` | 4-tab `<dialog>` Studio (`Ctrl+Alt+T`) with **Live Native `/theme` Visual Editor** (0-residue preview, image extraction, Pro Drawer, 1-click hot-reload Save), **Split-Bundle** (`~297 KB` boot + lazy Studio), **Pure Zero-Clash `Follow Host`**, `Follow Model` accent, local Video wallpapers, 30fps FX, and `32×32` Pixel-Art / Anime Chibi companions. |
+
+```mermaid
+flowchart LR
+    CLI["Track A: scripts/export_native_theme.js"] --> COMP["scripts/native_theme_compiler.js\n(WCAG AA + 18 Prism Syntax + SVG Guard)"]
+    DMN["Track B: daemon/theme_daemon.js\n(CDP agyLoadStudio + 6 /native-themes/* Routes)"] --> COMP
+    COMP -->|Atomic Write <=32 themes| PLUG["~/.gemini/config/plugins/\nantigravity-custom-theme-studio/"]
+    DMN -->|Boot ~297 KB| BOOT["dist/theme_payload.js (8 Boot Modules)"]
+    DMN -->|Lazy on Ctrl+Alt+T| ST["dist/studio_payload.js (Native Editor + Studio)"]
+```
+
+---
+
 ## Preset Showcase
 
-5 built-in Dark & Light presets ready out of the box (`themes/themes.json`):
+5 built-in Dark & Light presets (`themes/themes.json`) available in both **Native `/theme`** export and **Studio**:
 
 | Preset | Mode | Style |
 | :--- | :---: | :--- |
@@ -38,75 +58,60 @@
   </tr>
 </table>
 
-### Anime Chibi Companions *(Opt-In)*
+### Opt-In Companions *(0% Idle Overhead)*
 
-3 illustrated 4-pose companions (`idle`, `working`, `done`, `sleeping`) plus a Cel-Shaded SVG Character Builder:
+3 illustrated Anime Chibi 2D packs (`lumina_chibi`, `kitsune_miko`, `astral_neko`), 3 theme-reactive `32×32` Pixel-Art packs (`pixel_neko`, `pixel_bot`, `pixel_spirit`), plus a Cel-Shaded SVG Character Builder:
 
 <table>
   <tr>
-    <td width="33%" align="center"><img src="./assets/companions/lumina_chibi/idle.webp" width="120" alt="Lumina — Starlight Mage Chibi" /></td>
-    <td width="33%" align="center"><img src="./assets/companions/kitsune_miko/idle.webp" width="120" alt="Sakura Kitsune — Shrine Fox Chibi" /></td>
-    <td width="33%" align="center"><img src="./assets/companions/astral_neko/idle.webp" width="120" alt="Kuro-Neko — Cyber Cat Chibi" /></td>
-  </tr>
-  <tr>
-    <td align="center"><b>Lumina</b> (<code>lumina_chibi</code>)</td>
-    <td align="center"><b>Sakura Kitsune</b> (<code>kitsune_miko</code>)</td>
-    <td align="center"><b>Kuro-Neko</b> (<code>astral_neko</code>)</td>
+    <td width="33%" align="center"><img src="./assets/companions/lumina_chibi/idle.webp" width="110" alt="Lumina Chibi" /></td>
+    <td width="33%" align="center"><img src="./assets/companions/kitsune_miko/idle.webp" width="110" alt="Sakura Kitsune Chibi" /></td>
+    <td width="33%" align="center"><img src="./assets/companions/astral_neko/idle.webp" width="110" alt="Kuro-Neko Chibi" /></td>
   </tr>
 </table>
 
 ---
 
-## Architecture
-
-```mermaid
-flowchart LR
-    Input["themes.json + 9 engine/*.js"] --> Build["scripts/build_payload.mjs (Pure Node 22)"]
-    Build --> Payload["dist/theme_payload.js (Single IIFE)"]
-    Payload --> Daemon["daemon/theme_daemon.js (CDP + 127.0.0.1 Media)"]
-    Daemon --> Engine["Antigravity Renderer (Zero Live Blur · Studio · Opt-In FX)"]
-```
-
----
-
-## Key Highlights
-
-- **Zero Live Blur (60fps):** Pre-baked offscreen canvas glass eliminates Electron scroll jank from CSS `backdrop-filter`.
-- **Hybrid Host Bridge (`Follow Host`) & `Follow Model` Accent:** Seamlessly inherits Antigravity's native `/theme` palette & wallpapers (`colorMode: "follow_host"`), dynamically adapts accent glow to the active AI model (`accentMode: "follow_model"`), and adds an opt-in pure-CSS `Bottom Horizon Glow` (0 `blur()`).
-- **Pure Node.js ≥ 22 Pipeline:** Zero `npm install`, zero Python required — bundles 9 modular `engine/*.js` files cleanly (`< 400 KB`).
-- **3-Tab Native `<dialog>` Studio (`Ctrl+Alt+T`):** Live EN/VI UI with **Scene Presets** (`Full Visuals` | `Deep Focus` | `Silent Eco`), WCAG ≥ 4.5:1 Auto-Match Colors, video wallpapers, quick bubble radius pills, and `.agytheme.json` packs.
-- **Opt-In Motion FX & Companions (0% Idle):** 30fps Ambient FX, 3 Anime Chibi 2D packs, 3 theme-reactive **`32×32` Pixel-Art** companions (`pixel_neko`, `pixel_bot`, `pixel_spirit`), plus SVG Character Builder — off by default.
-- **Loopback Tokenized Media Server:** Streams local `.mp4`/`.webm` via HTTP 206 Range and serves read-only companion packs on `127.0.0.1`.
-- **Split-Browser Safe & 5-Layer Doctor:** `evenodd` `clip-path` keeps embedded pages sharp; `doctor.js` diagnoses all 5 runtime layers.
-
----
-
 ## Quick Start
 
-Requires **Node.js ≥ 22** and **Antigravity** running with `--remote-debugging-port=0`.
+### Track A — No-CDP Native `/theme` Plugin (Fastest, Update-Proof)
 
 ```bash
-# 1. Build the zero-dependency runtime payload
-node scripts/build_payload.mjs
+# Export all 5 built-in presets with 18 WCAG AA Prism syntax tokens
+node scripts/export_native_theme.js --all-presets
 
-# 2. Install & start the background daemon
-agy-theme.bat --install          # Windows (or double-click agy-theme.bat for EN/VI menu)
-bash scripts/install-unix.sh     # macOS (LaunchAgent) / Linux (systemd --user)
-
-# 3. Verify live & open Studio with Ctrl+Alt+T (Cmd+Option+T on macOS)
-node scripts/doctor.js
-node scripts/verify_cdp.js
+# Or export a paired Dark + Light theme or .agytheme.json pack
+node scripts/export_native_theme.js --preset "Tokyo Neon" --mode pair
+node scripts/export_native_theme.js --from-pack ./my-pack.agytheme.json
 ```
 
-To remove cleanly and restore Antigravity's default styling: `node scripts/uninstall.js`.
+Then enable **`Antigravity Custom Theme Studio`** once in **Customizations > Plugins** and pick your theme in **Settings > Appearance > Preset** (never modifies `config.json`).
+
+### Track B — Live Visual Studio (`Ctrl+Alt+T`) & Supercharger
+
+Requires **Node.js ≥ 22** and **Antigravity** running with `--remote-debugging-port=0`:
+
+```bash
+node scripts/build_payload.mjs       # Builds split-bundle dist/theme_payload.js + dist/studio_payload.js
+agy-theme.bat --install              # Windows (or bash scripts/install-unix.sh on macOS/Linux)
+node scripts/doctor.js               # 5-layer health check (add --lang vi for Vietnamese)
+node scripts/verify_cdp.js           # Live CDP assertions
+```
 
 ---
 
-## Doctor CLI & Agent Skill
+## Command Reference
 
-- **5-Layer Diagnostics & Update Recovery:** Run `node scripts/doctor.js` (add `--lang vi` for Vietnamese) anytime a theme disappears after an Antigravity v2.33.0+ auto-update.
-- **Install as an Antigravity Skill:** Clone into `~/.gemini/config/skills/antigravity-custom-theme/` (global) or `.agents/skills/antigravity-custom-theme/` (workspace), then prompt your agent with any image + aesthetic mood.
-- **Deep Documentation:** Read [**`docs/FEATURES.md`**](./docs/FEATURES.md) for full Studio tab specs, Character Builder options, update troubleshooting, and repo tree, plus [**`references/theme-schema.md`**](./references/theme-schema.md) and [**`SKILL.md`**](./SKILL.md).
+| Command | Purpose |
+| :--- | :--- |
+| `node scripts/export_native_theme.js --all-presets` | Compile & install all 5 presets into locked Native `/theme` plugin dir |
+| `node scripts/export_native_theme.js --list` / `--delete <id>` | Inspect quota (`N / 32`) or delete a theme & prune orphaned assets |
+| `node scripts/build_payload.mjs` | Build split-bundle boot (`< 320 KB`) + lazy Studio (`< 260 KB`) |
+| `node scripts/build_payload.mjs --single-bundle` | Build standalone single-IIFE payload for DevTools Console pasting |
+| `node scripts/doctor.js [--lang vi]` | Diagnose Node, split bundles, CDP flags, daemon, and live DOM |
+| `node scripts/uninstall.js` | Stop daemon, remove auto-start hooks, and restore default UI |
+
+- **Deep Docs:** [**`docs/FEATURES.md`**](./docs/FEATURES.md) · [**`references/theme-schema.md`**](./references/theme-schema.md) · [**`SKILL.md`**](./SKILL.md)
 
 ## License
 

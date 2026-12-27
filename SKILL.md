@@ -1,76 +1,96 @@
 ---
 name: antigravity-custom-theme
-description: Use when the user wants to design, customize, install, update, or troubleshoot an Antigravity IDE or Manager visual theme from a wallpaper image, color palette, aesthetic mood, ambient motion effect, or interactive companion preset.
+description: Use when the user wants to design, generate, customize, install, update, or troubleshoot an Antigravity Native /theme plugin (No-CDP CLI) or CDP Live Visual Studio theme (wallpaper, WCAG palette, 18 Prism syntax tokens, Follow Host, Follow Model, ambient FX, or companion).
 ---
 
-# Antigravity Custom Theme Skill (v2.1)
+# Antigravity Custom Theme Skill (v3.0)
 
-Creates and applies modular, zero-dependency glassmorphic & hybrid themes (static or local video wallpapers, `Follow Host` native `/theme` bridge, `Follow Model` reactive accents, pure-CSS `Bottom Horizon Glow`, Scene Presets, opt-in Ambient Motion FX, `32×32` Pixel-Art & Anime Chibi companions, native `<dialog>` Studio, pre-baked glass panels, and split-browser-safe overlays) to Antigravity without modifying application binaries.
+Dual-track visual theme system for Antigravity with zero external dependencies (Node.js ≥ 22):
+
+- **Track A — No-CDP Native `/theme` Generator (CLI & Compiler):** Compiles built-in presets, `.agytheme.json` packs, or custom color/image seeds into Antigravity's native `/theme` plugin format (`plugin.json` + `themes/<id>.json` + `assets/*`) with automatic **WCAG AA contrast** and **18 Prism `syntax` tokens**. Requires zero CDP flags, zero daemon, and is 100% immune to Antigravity auto-updates.
+- **Track B — CDP Live Visual Studio (`Ctrl+Alt+T`) & Pure Zero-Clash Supercharger:** Split-bundle runtime (`dist/theme_payload.js` `< 320 KB` boot + on-demand `dist/studio_payload.js` `< 260 KB` via CDP `agyLoadStudio`) delivering a 4-tab `<dialog>` Studio (including the live **`Native /theme`** visual editor), Zero-Recalc Overlay, Pure Zero-Clash `Follow Host`, `Follow Model` accent, local Video wallpapers, opt-in 30fps FX, and Pixel-Art / Anime Chibi companions.
 
 ## Repository Layout
 
-- `themes/themes.json` — 5 built-in Dark/Light presets (`WLOP Cosmic`, `Midnight Obsidian`, `Porcelain Daylight`, `Tokyo Neon`, `Matcha Zen`).
-- `themes/assets/` — Raster wallpapers (`.webp`/`.png`/`.jpg`) and SVG stickers/corner flourishes.
-- `assets/companions/` — Bundled 2D Anime Chibi illustrated companion packs (`lumina_chibi`, `kitsune_miko`, `astral_neko`, each with `idle.webp`, `working.webp`, `done.webp`, `sleeping.webp`) served read-only by `daemon/theme_daemon.js` at `/assets/companions/...` (not inlined into `dist/theme_payload.js`).
-- `engine/` — 9 modular client runtime files bundled into a single leak-free IIFE:
-  - `engine/i18n.js` — Bilingual EN/VI dictionary (`language: "en" | "vi"`), `AGY.t()` interpolation, and localized Companion poke/done quips.
-  - `engine/palette.js` — Auto-Match Colors (`64x64` canvas quantizer + WCAG >= 4.5:1 contrast solver + CSS Color 4 `color(srgb ...)` & `#rrggbbaa` parser).
-  - `engine/host_bridge.js` — Hybrid Host Bridge (`colorMode: "follow_host"` reading `:root` native `/theme` tokens via non-subtree micro-observer) & `Follow Model` reactive accent (`accentMode: "follow_model"` observing `button[data-testid="model-selector-trigger"]` and updating `<style id="agy-accent-vars">` in `< 1ms`).
-  - `engine/char_builder.js` — Cel-Shaded Chibi SVG Character Builder (`128x128` viewBox, `companionPreset: "builder"`, `companionChar` with `body`, `ears`, `eyes`, `mouth`, `accessory`, `bodyColor`, `accentColor`, `cheekColor`, `customQuips`, state-driven `.agy-expr-*` expressions, 4 starter templates, and Randomize).
-  - `engine/fx_ambient.js` — Opt-in 30fps Ambient Motion (`stardust`, `sakura`, `snow`, `cyber_rain`, `aurora`), live `setAccent()`, local `<video>` wallpaper layer, typing sparks, WCAG pause button (`Off` = 0% CPU/GPU).
-  - `engine/pixel_companions.js` — SSOT `AGY.COMPANION_PACKS` registry and compact RLE `32×32` `crispEdges` SVG renderer for 3 theme-reactive Pixel-Art companions (`pixel_neko`, `pixel_bot`, `pixel_spirit`).
-  - `engine/companion.js` — Opt-in reactive Agent Companion supporting 3 Anime Chibi 2D packs (`lumina_chibi`, `kitsune_miko`, `astral_neko`), 3 `32×32` Pixel-Art packs (`pixel_neko`, `pixel_bot`, `pixel_spirit` with `data-pixel="1"`, 16px size snapping, and `steps(2, end)` retro animations), Cel-Shaded Chibi SVG presets (`astro_cat`, `cyber_fox`, `cosmic_wisp`), `builder`, or 3-slot custom sprites (`Off` = 0 DOM nodes).
-  - `engine/studio.js` — Native `<dialog closedby="any">` 3-tab Custom Theme Studio (`Appearance`, `Motion & FX`, `Companion & Packs`) with stateless **Scene Presets** sub-bar (`Full Visuals` | `Deep Focus` | `Silent Eco`), `Follow Host` / `Follow Model` controls, quick bubble radius pills (`Auto / 6 / 14 / 20px`), `Bottom Horizon Glow` toggle, live `EN | VI` header switcher, and `.agytheme.json` v2.1 export/import.
-  - `engine/core.js` — Orchestrator, dual-mode `preset` / `follow_host` Zero-Live-Blur CSS builder, pure-CSS `Bottom Horizon Glow`, split-browser hole cutout, typography/day-night sync, resilient sidebar trigger (`[data-testid="settings-button"]`), and `Ctrl+Alt+T` / `Cmd+Option+T` shortcut.
-- `scripts/build_payload.mjs` — **Primary zero-dependency Node.js >= 22 bundler** (`themes/themes.json` + 9 `engine/*.js` modules -> gitignored `dist/theme_payload.js`).
-- `scripts/build_payload.py` — Optional Python multi-module bundler preserving Pillow `>2560px` / `256px` WebP downscaling.
-- `daemon/theme_daemon.js` — Cross-platform Node.js >= 22 CDP injector + loopback-only (`127.0.0.1:0`) tokenized HTTP Range media server serving gitignored `user_media/` and read-only `/assets/companions/...` sprite packs.
-- `scripts/doctor.js` — 5-layer cross-platform bilingual EN/VI diagnostic CLI (`node scripts/doctor.js [--lang vi]`).
-- `scripts/verify_cdp.js`, `scripts/install-win.ps1`, `scripts/install-unix.sh`, `scripts/uninstall.js`, `agy-theme.bat` — Live CDP verification, bilingual EN/VI Windows launcher (`--lang vi`, `[5]`/`[L]` toggle), OS setup, and clean removal.
-- `references/theme-schema.md` — Exact `themes.json` schema, v2 config keys, contrast rules, and Antigravity selector notes.
+- `scripts/native_theme_compiler.js` — Shared zero-dependency SSOT compiler & locked plugin store (`~/.gemini/config/plugins/antigravity-custom-theme-studio/`): 17 reserved labels guard, 5 opaque core `seeds`, 13 extra `seeds` (`#rrggbbaa`), 18 WCAG AA Prism `syntax` tokens, `.svg` (≤ 512 KiB, zero DTD/XSS) & raster (≤ 4 MiB, no `.gif`) validation, symlink rejection, atomic writes, orphan asset GC, and zero `config.json` writes.
+- `scripts/export_native_theme.js` — **Track A No-CDP CLI** (`--all-presets`, `--preset "<Name>" [--mode dark|light|pair]`, `--from-pack <file>`, `--list`, `--delete <id>`, `--out <dir>`, `--json`).
+- `themes/themes.json` & `themes/assets/` — 5 built-in Dark/Light presets (`WLOP Cosmic`, `Midnight Obsidian`, `Porcelain Daylight`, `Tokyo Neon`, `Matcha Zen`) + de-inlined wallpapers and SVG ornaments.
+- `assets/companions/` — Bundled 2D Anime Chibi illustrated companion packs (`lumina_chibi`, `kitsune_miko`, `astral_neko`) served read-only at `/assets/companions/...`.
+- `engine/` — 10 modular client files compiled into a **Split-Bundle**:
+  - **Boot Bundle (`dist/theme_payload.js`, 8 modules):**
+    - `engine/i18n.js` — Bilingual EN/VI dictionary (`language: "en" | "vi"`), including full `native.*` UI keys.
+    - `engine/palette.js` — `64×64` canvas quantizer + WCAG ≥ 4.5:1 solver + CSS Color 4 parser.
+    - `engine/host_bridge.js` — `Follow Host` token reader (`readRawHostTokens`, `readHostTheme`, `readHostSyntaxTokens` for all 18 `--syntax-*`) & `Follow Model` reactive accent (`<style id="agy-accent-vars">`).
+    - `engine/char_builder.js` — Cel-Shaded Chibi SVG Character Builder (`128×128`).
+    - `engine/fx_ambient.js` — Opt-in 30fps Ambient Motion (`stardust`, `sakura`, `snow`, `cyber_rain`, `aurora`), local `<video>` wallpaper, typing sparks, WCAG pause (`Off` = 0% GPU).
+    - `engine/pixel_companions.js` — `AGY.COMPANION_PACKS` SSOT & `32×32` `crispEdges` Pixel-Art SVG renderer (`pixel_neko`, `pixel_bot`, `pixel_spirit`).
+    - `engine/companion.js` — Opt-in reactive Agent Companion (`Off` = 0 DOM nodes).
+    - `engine/core.js` — Orchestrator, smart `colorMode` default (`follow_host` fresh / `preset` legacy), lazy `openStudio`/`toggleStudio` (`agyLoadStudio` with 1.5s inflight lock), Zero-Recalc isolated overlay layers (`#agy-glass-layer` / `#agy-hole-layer`), Pure Zero-Clash `Follow Host`, and `Ctrl+Alt+T` shortcut.
+  - **Lazy Studio Bundle (`dist/studio_payload.js`, 2 modules — loaded on first `Ctrl+Alt+T`):**
+    - `engine/native_editor.js` — Visual **`Native /theme`** Editor (Plugin Manager Strip + `N/32` quota, Clone Host Theme, Extract from Image, 5 Core Seeds + WCAG pills + Auto-Fix Contrast, Live Mini Code Preview, rAF-throttled 0-residue Live App Preview, Pro Drawer for 13 Extra Seeds / 18 Prism Syntax / Native Wallpapers, Paired Dark+Light Save, bidirectional `.agytheme.json`).
+    - `engine/studio.js` — Native `<dialog closedby="any">` 4-tab Studio (`Native /theme`, `Appearance`, `Motion & FX`, `Companion & Packs`), Scene Presets bar (`Full Visuals` | `Deep Focus` | `Silent Eco`), and guaranteed live-preview rollback on `Esc`, backdrop click, `close()`, and `destroy()`.
+- `scripts/build_payload.mjs` & `scripts/build_payload.py` — Lockstep split-bundle builders (plus `--single-bundle` / `--inline-assets` for DevTools Console pasting).
+- `daemon/theme_daemon.js` — Cross-platform CDP injector (OS Kernel IPC lock, `agyLoadStudio` binding, dual-file `fs.watch`) + loopback `127.0.0.1:0` tokenized HTTP server serving `/upload`, `/media/*`, `/assets/*`, `/theme-assets/*`, and 6 locked `/native-themes/*` CRUD routes.
+- `scripts/doctor.js`, `scripts/verify_cdp.js`, `scripts/install-win.ps1`, `scripts/install-unix.sh`, `scripts/uninstall.js`, `agy-theme.bat` — Diagnostics, verification, OS setup, and clean removal.
+- `references/theme-schema.md` — Native `/theme` plugin spec, `themes.json` schema, v3.0 config keys, and HTTP API reference.
 
-## Workflow
+## Workflow — Track A (No-CDP Native `/theme` Export)
 
-1. **Gather aesthetic & inspect image**
-   - Ask briefly for any missing intent only if ambiguous (mood: cozy warm, cyberpunk neon, anime cel, cosmic gold, minimalist pure-CSS gradient, light daylight glass, etc.).
-   - If the user provides an image with an unwanted corner watermark/signature, clean/crop it cleanly before staging.
-2. **Design cohesive tokens (Dark or Light Glass)**
-   - Read `references/theme-schema.md` for every `themes.json` key.
-   - Extract dominant & accent colors from the image to populate `primary`, `secondary`, `overlayRgb`, `bg`, `frameBg`, `sidebarBg`, `aiCardBg`, `headerBg`, `inputCardBg`, and `modalBg` with crisp readable contrast (>= 4.5:1 for text/pills).
-   - For bright/daytime/pastel wallpapers, set `"isLight": true` with high-contrast dark ink (`uiTextColor`, `pillTextColor`) and light frosted `aiCardBg`/`overlayRgb`.
-   - When the user wants matching chat avatars (or provides character/themed artwork), also craft or crop square `userAvatar` & `agentAvatar` assets and custom `sticker`/`cornerSvg` flourishes.
-3. **Stage assets & edit `themes/themes.json`**
-   - Save wallpaper under `themes/assets/<slug>.webp` (or `.png`), optional SVG stickers/corners, and optional `userAvatar` / `agentAvatar` files under `themes/assets/`.
-   - Add a new entry in `themes/themes.json` referencing `"assets/<filename>"` (keep existing sample presets unless asked to remove them).
-   - Never hardcode personal OS paths in JSON, JS, or scripts.
-4. **Compile & syntax-check payload**
-   - Run `node scripts/build_payload.mjs` (zero Python needed; use `python scripts/build_payload.py` only when you want Pillow `>2560px` auto-downscaling).
-   - Run `node --check dist/theme_payload.js` to ensure zero syntax issues.
-5. **Run / hot-reload daemon**
+Use when the user wants an update-proof Native `/theme` plugin without enabling CDP or running a daemon:
+
+1. **Export built-in presets or a `.agytheme.json` pack:**
+   ```bash
+   node scripts/export_native_theme.js --all-presets
+   node scripts/export_native_theme.js --preset "WLOP Cosmic" --mode pair
+   node scripts/export_native_theme.js --from-pack path/to/theme.agytheme.json
+   ```
+2. **Manage installed plugin themes (`<= 32` cap):**
+   ```bash
+   node scripts/export_native_theme.js --list
+   node scripts/export_native_theme.js --delete <id>
+   ```
+3. **Activate once in Antigravity (never edit `~/.gemini/config/config.json`):**
+   - Enable **`Antigravity Custom Theme Studio`** in **Customizations > Plugins**.
+   - Select the exported theme in **Settings > Appearance > Preset**. Subsequent saves hot-reload automatically.
+
+## Workflow — Track B (CDP Daemon & Live Visual Studio `Ctrl+Alt+T`)
+
+Use when the user wants interactive visual editing, `Follow Model` accent, local video wallpapers, ambient FX, or companions:
+
+1. **Edit presets or engine modules** (`themes/themes.json` + `themes/assets/` for data-only presets; `engine/*` for runtime features).
+2. **Compile & syntax-check Split-Bundle:**
+   ```bash
+   node scripts/build_payload.mjs
+   node --check dist/theme_payload.js
+   node --check dist/studio_payload.js
+   ```
+   *(Use `--single-bundle --inline-assets` only for standalone DevTools Console paste without daemon.)*
+3. **Run / hot-reload daemon:**
    - **Windows:** `powershell -ExecutionPolicy Bypass -File scripts/install-win.ps1` (or `agy-theme.bat --install`)
-   - **macOS / Linux:** `bash scripts/install-unix.sh` (or `--foreground` for interactive testing)
-   - If the daemon is already running, rebuilding `dist/theme_payload.js` triggers automatic hot-reload via `fs.watch`.
-6. **Verify live via CDP & Doctor**
-   - Run `node scripts/verify_cdp.js` and `node scripts/doctor.js` while Antigravity is open.
-   - Confirm `themeActive: true`, `hasLiveBlurRule: false`, `settingsTriggerPresent: true`, `studioDialogReady: true`, and `mediaApiReady: true` before reporting success.
+   - **macOS / Linux:** `bash scripts/install-unix.sh`
+   - Rebuilding `dist/theme_payload.js` or `dist/studio_payload.js` hot-reloads automatically via `fs.watch`.
+4. **Open Visual Studio (`Ctrl+Alt+T` / `Cmd+Option+T`):**
+   - Fresh installs default to `colorMode: "follow_host"` and open on the **`Native /theme`** tab; legacy `v2.x` setups keep `preset` mode and open on **`Appearance`**.
+   - Edit colors/syntax with **Live App Preview**, click **`Save to /theme Plugin`** (or **Download Theme JSON** when standalone), and close cleanly (0-residue rollback).
+5. **Verify live via Doctor & CDP:**
+   ```bash
+   node scripts/doctor.js
+   node scripts/verify_cdp.js
+   ```
 
-## Non-Negotiable Architecture Rules
+## Non-Negotiable Architecture & Security Rules
 
-- **Zero Live Blur:** Never add CSS `backdrop-filter: blur(...)` to `.agy-shell`, `.agy-chat-frame`, or scrollable panes — Electron scrolling drops frames badly under live blur. `engine/core.js` pre-bakes blurred canvas textures (`syncPrebakedGlass`) instead.
-- **0% Idle Overhead (Opt-In FX & Companion):** Ambient Motion (`ambientFx: "off"`) and Agent Companion (`companionEnabled: false`) default to OFF so fresh installs add zero canvas/animation cost until toggled on in Studio (`Ctrl+Alt+T`).
-- **Data-Only Theme Authoring:** Add themes in `themes/themes.json` + `themes/assets/`. Leave `engine/*.js` untouched unless Antigravity changes its upstream DOM selectors.
-- **Split Browser Cutout:** Never paint opaque overlays over the right-side browser pane; keep `data-has-browser-hole` + `evenodd` `clip-path` behavior intact across shell, FX canvas, and video layers.
-- **No Personal Data Leakage:** Check modified files for absolute user paths or personal `theme_config.json` / `user_media/` state before committing.
+- **Locked Plugin Directory & Zero `config.json` Touch:** All Native `/theme` writes are hard-locked to `~/.gemini/config/plugins/antigravity-custom-theme-studio/` with symlink guards, strict ID/filename validation, 32-theme / 64 KiB JSONC / 512 KiB SVG / 4 MiB raster caps, `.gif` rejection, and SVG DTD/script/event-handler blocking. Never read or edit `~/.gemini/config/config.json`.
+- **Zero Live Blur & Zero-Recalc Overlay:** Never add CSS `backdrop-filter: blur(...)` to `.agy-shell` or scrollable panes, never write inherited layout CSS vars onto `.agy-shell`, and never use `:has([data-browser-hole])` in live CSS. Keep `#agy-glass-layer` and `#agy-hole-layer` (`contain: strict`) isolated.
+- **0-Residue Live Preview & XSS Guard:** Escape all user/API strings with `AGY.escapeHtml()`, validate all preview colors against `/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i`, and always remove `#agy-native-preview-vars` on `close()`, `destroy()`, `Esc`, and backdrop dismissal.
+- **0% Idle Overhead:** Ambient Motion (`ambientFx: "off"`) and Agent Companion (`companionEnabled: false`) default to OFF; Studio loads lazily on demand via `agyLoadStudio`.
+- **No Personal Data Leakage:** Never commit personal paths, `theme_config.json`, or `user_media/`.
 
 ## Troubleshooting: Theme Disappeared After Antigravity Update
 
-Run `node scripts/doctor.js` first — it pinpoints which of the 5 layers failed and prints a 1-line fix.
+Run `node scripts/doctor.js` first — it diagnoses all 5 layers and prints the exact fix.
 
-Antigravity v2.33.0+ no longer opens `DevToolsActivePort` by default when launched without `--remote-debugging-port=0`, and its auto-updater relaunches `Antigravity.exe --updated` directly (which can also reset shortcuts).
-
-- **Windows:**
-  1. Re-run `agy-theme.bat --install` (or `powershell -ExecutionPolicy Bypass -File scripts/install-win.ps1`) — it patches `--remote-debugging-port=0` onto `Antigravity.lnk` shortcuts (Desktop, Start Menu, Startup, Taskbar).
-  2. **Quit Antigravity completely** (System Tray -> Quit, not just closing the window) and reopen from **Start Menu**.
-  3. If you launch from a **Taskbar pin**, unpin the old icon and re-pin it from the Start Menu `Antigravity` shortcut (direct `.exe` pins drop shortcut arguments).
-- **macOS / Linux:**
-  - Launch Antigravity with `--remote-debugging-port=0` (e.g., `open -a Antigravity --args --remote-debugging-port=0` on macOS, or add `--remote-debugging-port=0` to the `Exec=` line in your `.desktop` launcher on Linux).
+- **Track A users** (Native `/theme` plugin only) are unaffected by Antigravity updates.
+- **Track B users** (Antigravity v2.33.0+ auto-updater drops `--remote-debugging-port=0` on relaunch):
+  - **Windows:** Re-run `agy-theme.bat --install`, quit Antigravity completely from the System Tray, and reopen from the Start Menu (re-pin Taskbar icon from Start Menu if pinned directly to `.exe`).
+  - **macOS / Linux:** Launch Antigravity with `--remote-debugging-port=0`.
